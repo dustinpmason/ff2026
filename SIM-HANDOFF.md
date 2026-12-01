@@ -56,6 +56,10 @@ places bets.
 
 ## The one rule that keeps two build threads from colliding
 
+**SUPERSEDED 2026-11-30.** Dustin handed the simulator to the betting-engine
+thread ("1. You"). There is one build thread now, and it owns every file in
+both columns below. The rule is kept for the record of why it existed.
+
 **The simulator thread creates new files and edits no existing one.**
 
 | Owned by the simulator thread | Owned by the betting-engine thread (read, never edit) |

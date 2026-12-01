@@ -4,13 +4,32 @@ Owned by the simulator thread. Ids are `S1`, `S2`, ... The betting engine's
 backlog is `BACKLOG.md` (ids `B...`) and is never edited from here.
 `SIM-HANDOFF.md` is the brief this build works from.
 
-## State on 2026-11-21 (after S29)
+## State on 2026-12-01 (after S34 and the 70-game re-grade)
+
+**Who builds it.** Since 2026-11-30 the betting-engine thread owns the
+simulator (Dustin: "1. You"); SIM-HANDOFF's two-thread rule is superseded.
+
+**Does it beat the market?** No, on the measure that matters. Replayed on
+70 games (Weeks 8-12) on real closing lines and scored against PINNACLE's
+de-vigged price, one line per player and stat (2,839 lines): Brier 0.2613
+against Pinnacle's 0.2480 (worse by 0.013, game-clustered se 0.004; worse
+than calling every line 50/50, 0.2500). Blending 10% of it into Pinnacle's
+price changes nothing (+0.0001, se 0.0003). A logistic fit puts a weight of
+-0.06 (se 0.08) on its disagreement with Pinnacle. Where it disagrees by 5
+points or more (1,769 lines) its side won 50.9% against 49.6% priced (+1.3,
+se 1.6), and all of that is the under side (+3.6, se 2.3) — which is the
+over shortfall B275 already corrects for, not knowledge the simulator has.
+Receiving yards stood out (+5.3, se 2.4, 459 lines) but is one of eight
+stats looked at. Passing yards was worst (-11.0, se 5.7). `sim_vs_pinnacle.py`
+makes these numbers. **Use: a second opinion only, never a reason on its
+own; no calibration work is worth doing until a stat shows something.**
+
 
 | | |
 |---|---|
 | Built | The test harness (S1). An opportunity model for targets, carries and pass attempts (S4). Efficiency on top of it: receptions, receiving yards, rushing yards, completions, passing yards (S17). A chance of playing for every listed player, from the injury report and games missed, or handed in at run time, and the opportunity model that uses it (S13). Touchdowns on top of all of it: anytime (rushing or receiving) and passing (S24). A script that runs all of it on a week not yet played, from files a project thread saves (S28). **First touchdown is not built, nothing has been graded against a book's line, and no shadow run has been made yet.** |
 | Files | `ff_sim.py`, `ff_sim_opp.py`, `ff_sim_eff.py`, `ff_sim_play.py`, `ff_sim_td.py`, `test_sim.py`, `sim_baseline.py`, `sim_opportunity.py`, `sim_efficiency.py`, `sim_play.py`, `sim_touchdowns.py`, `ff_sim_live.py`, `sim_live.py`, `sim_record.py` (made by `sim_live.py --record`), `sim_reverts.py`, this file |
-| Simulator suite | `python3 test_sim.py` → **885 checks, ALL PASS** |
+| Simulator suite | `python3 test_sim.py` → **887 checks, ALL PASS** (2026-12-01) |
 | Engine suite | `python3 test_regression.py` → 1801, untouched. No existing file was edited. |
 | Next | Shadow runs each week, saved to the repository root, and `sim_grade.py` once their games are on file (S29). No reading is given before 30 games. Then the parked calibration items: S11, S12, S18, S19, S20, S25. |
 
@@ -1509,10 +1528,13 @@ the reverts.
 
 ## Open
 
+| **S34** | **A book's short team label priced nobody** | **FIXED 2026-12-01.** On 2026-11-30 the odds feed labelled `player_team` "CAR Panthers" / "TB Buccaneers"; `book_players` kept the label, every posted player read "not one team in this game", and the live run priced nobody. `ff_sim_live.label_code` reads the full name, then the nickname (unique across the 32 teams, so LA Rams and LA Chargers are told apart), then a leading code. Rerun on the unmodified 4pm file as of 4pm: identical to the run made on a hand-corrected copy. Two checks in test_sim.py; a revert of the reader is caught. |
+| **S35** | **A play-chance check failed on a bye week** | **FIXED 2026-12-01.** "every listed player gets a chance..." wanted a slate over 500 on the newest test week; 2026 Week 11 had six teams on a bye (473). Threshold 400; the check now prints the sizes. Same kind of drift as B264. |
+
 | id | what | status |
 |---|---|---|
 | **S2** | **Settings chosen, not measured: the test's, and now the model's.** | **OPEN.** The model's are eight numbers in `ff_sim_opp.py`: half-lives of 4 games (team volume), 3 (recent share) and 10 (longer-run share); no fit on fewer than 16 rows; the spread of targets and carries measured only on expected counts above 1 (on the history before 2026 Week 9 the targets size is 7.8 with the cut at 0, 8.5 at 1 and 11.3 at 3; carries 6.1, 6.4, 7.2); the spread held between sizes 1 and 500; a team never projected under 1. And one convention: with no start on record in the history, a starter is taken to throw every pass. None was tuned against the test. The test's own settings define the test, not a projection, and every projector is graded by the same test; they do change what it is a test of and how far apart two projectors look. All of them: a role is a median of 3 targets / 5 carries / 20 pass attempts; the line window is 8 games, with no line under 4; rungs at 0.6, 0.8, 1.0, 1.25 and 1.6 times the median; the main line is the half point above the median; slate B looks back 4 of the team's games; no verdict under 30 games; ranges and verdicts at 95%; under five hits or five misses each game counts once in a range; the yardsticks' "share over the line" is pulled half a game toward 50%; which positions get a projection with no role. The role floors are the ones to replace first: with what real boards actually post, once S3 has enough weeks. |
-| **S3** | **Grade against real book lines.** | **OPEN, small sample.** Book lines exist from about 2026-11-06 (about 30 games). The same calibration table on real lines, beside the market's own de-vigged probability, is the Phase 2 test. Worth setting up early so the weeks accumulate. The market's line is a benchmark there, never an input and never a lean. |
+| **S3** | **Grade against real book lines.** | **DONE 2026-12-01, 70 games, against Pinnacle: it does not beat the market** (see the state at the top). Worse Brier than Pinnacle by 0.013 (se 0.004); no weight in a blend; its 5-point disagreements +1.3 (se 1.6), all on the under side, which B275 already corrects. Re-run with `sim_vs_pinnacle.py` as weeks are added. |
 | **S4** | **The opportunity model.** | **FIRST VERSION MEASURED 2026-11-20**, section above. Its open items are S11 to S16. |
 | **S5** | **Version B does not know the roster.** | **NOTED.** It lists a player under every team he was active for in one of that team's last four games, and gives the quarterback line to whoever started that team's last game. So it counts a traded player as "did not play" for his old team and misses him on his new one, and in Weeks 1 to 4 it reaches into last season. A weekly roster file would fix it; `ff_data` does not load one (see "Needs"). A live run before inactives (S28) is this kind of slate, with the starter named and players added by hand; the traded player shows there on his old team's slate (and on both, if the two teams now meet), and S28 prices him only for the team the book puts him on, once he is on that team's slate. |
 | **S6** | **Slate A is "has a snap row or a stat row", not the inactive list; the starter is "threw his team's first pass".** | **NOTED, and now it matters.** The opportunity model reads the slate, so slate A tells it a little more than an inactive list would: a player who dressed and never took a snap is not on it, so nobody on it is given a share and then sits. How much of the model's gain on slate A is this cannot be measured without an inactive list, which is not on file. A man who dressed and never took a snap is missing rather than a zero. 232 of 24,976 skill-position snap rows had no id to join on; 27 players never have a snap row and appear only in games where they recorded a stat. A starter hurt before his team's first pass play would be read as not having started. |
@@ -1535,13 +1557,13 @@ the reverts.
 | **S23** | **The chance of playing is 27 points too high in Week 1.** | **OPEN, measured.** Said 76.6%, played 49.5% on 1,642 listed player-games; from Week 2 on, 72.2% against 72.3%. The count treats a team's games as one run across seasons. Fix: count season-openers apart (there are two seasons of them to count on by 2026), or do not carry a list across a season at all. Does not touch a shadow run started mid-season. |
 | **S24** | **Touchdowns.** | **FIRST VERSION MEASURED 2026-11-20**, section above. Hand-set numbers, none tuned against the test: the efficiency model's 16-game half-life on a player's own totals and its floor of 16 games with an opportunity; the list the pull is picked from (20 to 10,240, ten values); 200 targets, carries or attempts before a position has a rate of its own. Open items S25, S26, S27. |
 | **S25** | **Touchdown chances are low for regulars and high for fringe players.** | **OPEN, measured.** Anytime, list known: players with a line said 26.0%, scored 29.0% (se 0.5); players without said 8.52%, scored 7.05% (se 0.23). With the report and the list not known, players with a line +1.8 (se 0.5). Passing: over 1.5 said 41.8%, went over 46.8% (list known). Of the 271 touchdowns short on players with a line, too few targets and carries (S11) is 97 (give or take 11) and the rate 173 (give or take 43); on players without a line, of 162 too many, 102 is too many chances and the rest a rushing rate that is too high. One rate for a whole position is the likely cause on the rushing side; not tested. To try, each graded the same way: a position rate that rises with the size of the role; the team's scoring level; the closing total (Dustin's to decide, at the game-script stage). |
-| **S26** | **First touchdown is not built.** | **OPEN.** The brief asks for it. It needs the game-level simulation (every scorer in order) and a first-touchdown result in the frame to grade against; play-by-play has it. |
+| **S26** | **First touchdown is not built.** | **SCOPED 2026-12-01, not started.** No full game simulation is needed for a first version: S24 already gives each player's expected touchdowns and each team's. With team TD rates λh and λa over the game, P(home scores the first TD) = λh/(λh+λa) × (1 − e^-(λh+λa)); a player's share is his expected TDs over his team's; a defence/special-teams row takes the measured share of non-offensive TDs (about 4%, to be measured) and a no-TD row the rest. Needs: (1) the first TD of every game from play-by-play (`ff_data.load_pbp`; touchdown plays in order, scorer id) to grade against, walk-forward over 2024-2026; (2) book prices to compare with: `propline_get_odds_closing` on `player_1st_td` ONLY for the 70 games (small responses), de-vigged as a field (`ff_props.devig_field`). About one session. The question it answers first is the same as S3's: does it beat the de-vigged field? First-TD prices carry about a 30% margin, so even a model that only matches the market tells Dustin which price in the field is least overpriced. |
 | **S27** | **`ff_sim_eff.py` gives a position its own rates from any number of plays.** | **NOTED.** The hole the touchdown review found (S24), in the committed efficiency file: catch rate, yards per catch, yards per carry, completion rate and yards per attempt by position, on one play if that is all there is. Only odd positions are affected (a cornerback's targets; a starter not listed at quarterback would be pulled toward a few trick plays' completion rate). Fix with a floor like S24's when that file is next opened; its reverts then need rerunning. |
 | **S28** | **The live-run script.** | **BUILT 2026-11-21**, section above. Hand-set, none tuned: the S21 caution starts at 65% (the engine thread's figure); a line is read on the player's own stand-in rung nearest it, and has no record further off his ladder than half the gap to the next rung; a week runs from 09:00 UTC on the Wednesday after last week's Sunday for seven days, and with no dates to go by a game more than 8 days off is refused; last week counts as on file when at least half the teams have a game in it. |
 | **S29** | **Grade the shadow runs.** | **BUILT 2026-11-21**, section above; nothing real graded yet. Runs are saved in the repository root as `shadow_<season>_wk<N>.csv`. The first (Week 11, three games, 2026-11-21) had 1,599 priced lines, 872 of them with NO record: 404 off the player's stand-in ladder, 338 for a player with no role, 130 two-plus touchdowns. So over half of what a book posts cannot yet be set beside a record, and grading against real lines is the only way those get one. Lines priced while a posted teammate was off the slate carry "too high if ..." in `cautions` and should be graded apart. `sim_live.py --out` saves each run's priced lines. Nothing yet joins a saved run to what happened, or sets it beside the book's own price (the saved odds files have the prices; reading them is Phase 2). This is also where S3 gets its first real lines. |
 | **S30** | **The "too high" caution does not weigh who is missing.** | **OPEN, from Dustin 2026-11-21, not urgent.** One anytime-touchdown line for a deep backup (Eli Heidenreich) put the caution on all 280 PIT rows, the same as a returning starter would. Adding him is not clean either: a player with no games behind him is handed an average share (Thornton got 2.2 targets). The shadow prompt adds anyone with a yardage, receptions or carries line and leaves touchdown-only players off, so the caution will remain on some teams in the saved files. To do: say in the caution what was posted for him (a yardage line, or a touchdown line only), and give an added player with no history a share that fits his position on the depth chart, not the average. Until then S29 shows cautioned lines apart and cannot tell the two cases apart. |
 | **S31** | **A saved shadow file does not say when it was made.** | **OPEN, small.** Add the time of the run to `ff_sim_live.to_csv` (a column the grader would check against kickoff). Changes `ff_sim_live.py`, so it waits for the next change to that file. |
-| **S32** | **Score the run against the market's chance and the engine's.** | **WAITS on Dustin** (S29, decision 1). The brief's Phase 2 bar. Needs prices in the saved file, which Phase 1 rules out. |
+| **S32** | **Score the run against the market's chance and the engine's.** | **ANSWERED in part 2026-12-01 by S3's re-grade** (the replay attaches prices outside the saved file, so Phase 1's rule held): it does not beat the market's chance. Was WAITING on Dustin (S29, decision 1). The brief's Phase 2 bar. Needs prices in the saved file, which Phase 1 rules out. |
 
 ## Needs from the engine thread
 
@@ -1590,6 +1612,11 @@ For its information, each measured above:
 
 ## Decided by Dustin
 
+- **2026-11-30. The betting-engine thread takes the simulator over** and
+  continues it; the two-thread rule in SIM-HANDOFF is superseded. Next, in
+  order: the team-label fix (S34, done 12-01), the re-grade against
+  Pinnacle (S3, done 12-01: it does not beat it), then first-touchdown
+  pricing (S26, scoped below, not started).
 - **2026-11-20. The closing spread and total stay OUT for now.** Ask again
   at the game-script stage. (What they were worth: S4, finding 6.)
 - **2026-11-20. Order of work:** efficiency first (done, S17), then the

@@ -21,6 +21,13 @@ from ff_props import (player_series, threshold_prob, prop_edge, usage_trend,
                       role_trend, decline_onset, add_shares, devig,
                       screen_quotes, LONGSHOT_P)
 
+# B275. The over correction (ff_calib) shades every player OVER's fair at
+# construction. Sections 1-96 pin numbers worked out from the anchor's fair
+# as priced, so they run with it OFF; section 97 turns it on and tests the
+# live path (the leg, the straight-bet table, the joint, the reports).
+import ff_calib
+ff_calib.ENABLED = False
+
 fails = []
 ran = []
 _section = ["(startup)"]
@@ -11904,6 +11911,229 @@ chk("a name with no game log says NOT IN THE DATA, not that he enters no lineup"
     _vu96.unknown and not _vu96.reachable and "NOT IN THE DATA" in _vu96.describe()
     and "enters no legal lineup" not in _vu96.describe() and "NOT IN THE DATA" in _bu96
     and not _vn96.unknown, _vu96.describe())
+
+# ===========================================================================
+# 97. B275-B278 — the over correction, game lines, Use or Skip, bonus bets
+# ===========================================================================
+section("97. the over correction (B275), game lines (B276), the parlay call "
+        "(B277) and bonus bets (B278)")
+import dataclasses as _dc97, tempfile as _tf97
+ff_calib.ENABLED = True
+
+
+def _leg97(market, side, p, **kw):
+    return BoostLeg(event_id="e97", book="draftkings", market=market, player="Pat Doe",
+                    side=side, odds=kw.pop("odds", -110), fair_prob=p,
+                    fair_source="pinnacle", devig_method="shin", line=3.5, **kw)
+
+
+_o97 = _leg97("player_receptions", "OVER", 0.50)
+_u97 = _leg97("player_receptions", "UNDER", 0.50)
+_c97 = _leg97("player_rush_attempts", "OVER", 0.50)
+_t97 = _leg97("player_anytime_td", "YES", 0.40)
+_h97 = _leg97("player_reception_yds", "OVER", 0.90)
+chk("B275: an even-money OVER is shaded 2.5 points and its UNDER credited 2.5; "
+    "carries, attempts, completions and passing TDs 5; a TD YES leg is untouched",
+    abs(_o97.fair_prob - 0.475) < 1e-12 and abs(_u97.fair_prob - 0.525) < 1e-12
+    and abs(_c97.fair_prob - 0.45) < 1e-12 and _t97.fair_prob == 0.40
+    and _t97.fair_shade == 0.0, (_o97.fair_prob, _u97.fair_prob, _c97.fair_prob))
+chk("B275: the shade is scaled by 4p(1-p): a 90% over moves 0.9 points, not 2.5",
+    abs(_h97.fair_prob - (0.90 - 0.025 * 0.36)) < 1e-12, _h97.fair_prob)
+chk("B275: the anchor's number is kept as fair_raw and printed beside the corrected one",
+    _o97.fair_raw == 0.50 and _o97.anchor_fair == 0.50
+    and _o97.fair_text == "47.5% (raw 50.0%)" and _t97.fair_text == "40.0%")
+chk("B275: copying a corrected leg does not shade it a second time",
+    abs(_dc97.replace(_o97, odds=-120).fair_prob - 0.475) < 1e-12)
+chk("B275: 'the anchor sits on exactly 0.5000' reads the anchor, not the shade "
+    "(both anchor_opening and leg_verified)",
+    _o97.anchor_opening and ff_boost.leg_verified(_o97, 2.0)
+    == (False, "fair is exactly 0.5000"))
+_rows97 = ff_boost.usable_legs([_o97, _u97], boost_pct=0.5, hours=2.0, stake=10)
+_ev97 = {r.leg.side: r.ev for r in _rows97}
+_d97 = ff_backtest.to_decimal(-110)
+chk("B275: the straight-bet table prices on the corrected fair",
+    abs(_ev97["OVER"] - (0.475 * (_d97 - 1) * 1.5 - 0.525)) < 1e-9
+    and abs(_ev97["UNDER"] - (0.525 * (_d97 - 1) * 1.5 - 0.475)) < 1e-9, _ev97)
+_rep97 = ff_boost.usable_report(_rows97, top=5)
+chk("B275: ...and its report says the correction is on and shows the raw fair",
+    "OVER CORRECTION ON" in _rep97 and "(raw 50.0%)" in _rep97, _rep97)
+_j97 = [_o97, _leg97("player_reception_yds", "UNDER", 0.60)]
+chk("B275: a slip's joint is the product of the CORRECTED legs",
+    abs(ff_boost.fair_joint(_j97) - 0.475 * (0.60 + 0.025 * 0.96)) < 1e-12)
+ff_calib.ENABLED = False
+_off97 = _leg97("player_receptions", "OVER", 0.50)
+_offd97 = ff_calib.describe()
+ff_calib.ENABLED = True
+chk("B275: switched off, a leg keeps the anchor's number and describe() says OFF",
+    _off97.fair_prob == 0.50 and _off97.fair_shade == 0.0
+    and _offd97.startswith("OVER CORRECTION OFF"), _offd97)
+_sf97 = ff_calib.SHADE_FILE
+ff_calib.SHADE_FILE = pathlib.Path(_tf97.mkdtemp()) / "over_shade.json"
+try:
+    ff_calib.reload()
+    _miss97 = None
+except FileNotFoundError as _e97:
+    _miss97 = str(_e97)
+ff_calib.SHADE_FILE = _sf97
+ff_calib.reload()
+chk("B275: a missing shade file stops, it does not quietly shade nothing",
+    _miss97 is not None and "over_shade.json is missing" in _miss97, _miss97)
+chk("B275: the table is the committed file: 2.5 by default, game lines 0",
+    ff_calib.points_for("player_receptions") == 2.5
+    and ff_calib.points_for("player_pass_tds") == 5.0
+    and ff_calib.points_for("spreads") == 0.0 and ff_calib.points_for("h2h") == 0.0)
+
+def _cl97(e, s_, p, who):
+    return BoostLeg(event_id=e, book="draftkings", market="player_receptions", player=who,
+                    side=s_, odds=-110, fair_prob=p, fair_source="pinnacle", devig_method="shin",
+                    line=3.5, verdict="CLEAR", verdict_side=s_)
+
+
+_x97 = [_cl97("g1", "OVER", 0.50, "Al Pha"), _cl97("g2", "OVER", 0.60, "Be Ta")]
+_sl97 = enumerate_candidates(_x97, boost_pct=0.3, mode="cross-game", floor=100,
+                             ceiling=600, legs_per_slip=2)
+chk("B275: a slip built by enumerate_candidates prices on the corrected legs "
+    "(0.475 x 0.576, not 0.50 x 0.60)",
+    len(_sl97.candidates) == 1 and abs(_sl97.candidates[0].p_cash - 0.475 * 0.576) < 1e-9,
+    [c.p_cash for c in _sl97.candidates])
+_hc97 = BoostLeg(event_id="e97", book="fanduel", market="player_receptions", player="Pat Doe",
+                 side="OVER", odds=-115, fair_prob=_o97.fair_prob, fair_raw=_o97.fair_raw,
+                 fair_source="pinnacle", devig_method="shin", line=3.5)
+chk("B275: a leg copied by hand with fair_raw (no fair_shade) keeps one shade "
+    "and still prints its raw fair",
+    abs(_hc97.fair_prob - 0.475) < 1e-12 and _hc97.fair_text == "47.5% (raw 50.0%)")
+_ll97 = BoostLeg(event_id="e97", book="draftkings", market="player_receptions", player="Pat Doe",
+                 side="OVER", odds=-110, fair_prob=0.5, fair_source="pinnacle (shin, get_event_ev)",
+                 devig_method="shin", line=3.5).log_leg()
+chk("B275: BoostLeg.log_leg gives the corrected fair, the raw fair and the anchor's name only",
+    _ll97["fair_p"] == 0.475 and _ll97["fair_raw"] == 0.5 and _ll97["fair_source"] == "pinnacle"
+    and _ll97["side"] == "OVER", _ll97)
+
+# B276. Game lines.
+def _bk97(key, spread, total, ml, extra=()):
+    return {"key": key, "markets": [
+        {"key": "h2h", "outcomes": [{"name": "Home Team", "price": ml[0], "side": "home"},
+                                     {"name": "Away Team", "price": ml[1], "side": "away"}]},
+        {"key": "spreads", "outcomes": [
+            {"name": "Home Team", "point": -3.5, "price": spread[0], "side": "home"},
+            {"name": "Away Team", "point": 3.5, "price": spread[1], "side": "away"}]},
+        {"key": "totals", "team": None, "outcomes": [
+            {"name": "Over", "point": 44.5, "price": total[0]},
+            {"name": "Under", "point": 44.5, "price": total[1]}]},
+        *extra]}
+
+
+_team97 = {"key": "totals", "team": "Home Team", "outcomes": [
+    {"name": "Over", "point": 24.5, "price": -110}, {"name": "Under", "point": 24.5, "price": -110}]}
+_gone97 = {"key": "totals", "team": None, "suspended_at": "2026-12-01T00:00:00Z", "outcomes": [
+    {"name": "Over", "point": 40.5, "price": -150}, {"name": "Under", "point": 40.5, "price": 130}]}
+_gonep97 = {"key": "totals", "team": None, "outcomes": [
+    {"name": "Over", "point": 40.5, "price": -150}, {"name": "Under", "point": 40.5, "price": 130}]}
+# The anchor posts the team total and the 40.5 too, so only the filter can
+# keep them out (a first version had them at DraftKings alone, where the
+# missing anchor dropped them and a revert of the filter went uncaught).
+_resp97 = {"bookmakers": [
+    _bk97("pinnacle", (-110, -110), (-105, -115), (-250, 210), extra=(_team97, _gonep97)),
+    _bk97("draftkings", (-105, -115), (-110, -110), (-280, 225), extra=(_team97, _gone97))]}
+_gl97 = ff_boost.game_lines(_resp97, book="draftkings", boost_pct=2.0, stake=20, minimum=-200)
+_lab97 = [r.label() for r in _gl97]
+chk("B276: every side both books post at the same point, inside the minimum; "
+    "team totals, pulled markets and prices shorter than the minimum are left out",
+    sorted(_lab97) == sorted(["Away Team moneyline", "Home Team -3.5", "Away Team +3.5",
+                              "Over 44.5", "Under 44.5"]), _lab97)
+_sp97 = [r for r in _gl97 if r.label() == "Home Team -3.5"][0]
+chk("B276: the fair is the anchor's own pair de-vigged, and the EV is the "
+    "boosted straight-bet arithmetic at the pricing book's price",
+    abs(_sp97.fair - 0.5) < 1e-9 and _sp97.price == -105
+    and abs(_sp97.ev - 20 * (0.5 * (ff_backtest.to_decimal(-105) - 1) * 3 - 0.5)) < 1e-9
+    and _sp97.needed == -200, (_sp97.fair, _sp97.ev, _sp97.needed))
+chk("B276: sorted most likely first, and the log leg is a game line",
+    [r.fair for r in _gl97] == sorted((r.fair for r in _gl97), reverse=True)
+    and [r for r in _gl97 if r.name == "Under"][0].log_leg()
+    == {"player": "Game total", "market": "totals", "line": 44.5, "side": "UNDER",
+        "odds": -110.0, "fair_p": [r for r in _gl97 if r.name == "Under"][0].fair,
+        "fair_source": "pinnacle"})
+# The two books spell the teams differently and carry no 'side' field, so
+# only the nickname can pair them (a first version spelled them the same
+# at both books and a revert of the nickname match went uncaught).
+_ns97 = json.loads(json.dumps(_resp97))
+for _b in _ns97["bookmakers"]:
+    _sp = {"Home Team": "City Hawks" if _b["key"] == "pinnacle" else "CTY Hawks",
+           "Away Team": "Town Bears" if _b["key"] == "pinnacle" else "TWN Bears"}
+    for _m in _b["markets"]:
+        for _o in _m["outcomes"]:
+            _o.pop("side", None)
+            _o["name"] = _sp.get(_o["name"], _o["name"])
+_ns97.update(home_team="City Hawks", away_team="Town Bears")
+_gln97 = ff_boost.game_lines(_ns97, book="draftkings", boost_pct=2.0, stake=20, minimum=-200)
+chk("B276: outcomes with no 'side' field, spelled differently at the two books, "
+    "are paired on the team's nickname",
+    sorted(r.label() for r in _gln97) == sorted(["TWN Bears moneyline", "CTY Hawks -3.5",
+                                                 "TWN Bears +3.5", "Over 44.5", "Under 44.5"]),
+    [r.label() for r in _gln97])
+try:
+    ff_boost.game_lines(_resp97, book="bet365", boost_pct=2.0, stake=20)
+    _nob97 = None
+except ValueError as _e97:
+    _nob97 = str(_e97)
+chk("B276: a book not in the response is refused by name", _nob97 is not None
+    and "'bet365' is not in this response" in _nob97, _nob97)
+_glr97 = ff_boost.game_lines_report(_gl97, stand_in=True)
+chk("B276: the report gives both orders and says the prices are stand-ins",
+    "MOST LIKELY FIRST" in _glr97 and "BEST VALUE AT 45% OR BETTER" in _glr97
+    and "Stand-in prices" in _glr97, _glr97)
+
+# B277. Use or Skip.
+chk("B277: a positive slip with the fewest legs the boost allows is Use; one "
+    "leg more is Skip; a parlay on a boost that takes a straight bet is Skip; "
+    "no real price, too good, or EV at or below zero is Skip; there is no Marginal",
+    ff_boost.slip_call(0.04, n_legs=3, fewest_legs=3)[0] == "Use"
+    and ff_boost.slip_call(0.04, n_legs=3, fewest_legs=2)[0] == "Skip"
+    and ff_boost.slip_call(0.20, n_legs=2, straight_allowed=True)[0] == "Skip"
+    and ff_boost.slip_call(None, n_legs=2, fewest_legs=2, priced=False)[0] == "Skip"
+    and ff_boost.slip_call(0.30, n_legs=2, fewest_legs=2, too_good=True)[0] == "Skip"
+    and ff_boost.slip_call(0.0, n_legs=2, fewest_legs=2)[0] == "Skip"
+    and ff_boost.slip_call(0.01, n_legs=1)[0] == "Use")
+
+# B278. Bonus bets.
+_lg97, _ss97 = ff_betlog.LOG_DIR, ff_betlog.SESSION
+ff_betlog.LOG_DIR = pathlib.Path(_tf97.mkdtemp())
+ff_betlog.SESSION = ff_betlog.LOG_DIR / "_session.jsonl"
+_L97 = ff_betlog.Leg(player="Pat Doe", market="player_1st_td", line=None, side="YES",
+                     odds=500, book="betmgm", event_id="e97")
+_a97 = ff_betlog.log_bet(500, 7.31, [_L97], "betmgm", slip_type="straight")
+ff_betlog.grade_bet(_a97["id"], "WIN", payout=36.55)
+_b97 = ff_betlog.log_bet(100, 10.0, [_L97], "betmgm", slip_type="straight", bonus_bet=True)
+ff_betlog.grade_bet(_b97["id"], "WIN")
+_c97b = ff_betlog.log_bet(100, 5.0, [_L97], "betmgm", slip_type="straight")
+ff_betlog.grade_bet(_c97b["id"], "LOSS")
+_before97 = ff_betlog.bet_summary()
+ff_betlog.mark_bonus_bet(_a97["id"], "was a bonus bet")
+_after97 = ff_betlog.bet_summary()
+_bets97 = {b["id"]: b for b in ff_betlog._apply_grades(ff_betlog._bets())}
+chk("B278: a bonus bet risks no cash, and a win with no payout given pays the profit only",
+    ff_betlog.cash_staked(_bets97[_b97["id"]]) == 0.0
+    and abs(ff_betlog.bet_return(_bets97[_b97["id"]]) - 10.0) < 1e-9)
+chk("B278: an old bet marked afterwards is folded in by an appended record, not edited",
+    _bets97[_a97["id"]].get("bonus_bet") is True
+    and '"bonus_bet": true' not in ff_betlog.SESSION.read_text().splitlines()[0]
+    and sum(1 for r in ff_betlog._read_all() if r.get("kind") == "bet_amend") == 1)
+chk("B278: the summary counts cash only, and names the bonus bets beside it",
+    "staked      : $12.31   (plus 1 bonus bet worth $10.00 face" in _before97
+    and "staked      : $5.00   (plus 2 bonus bets" in _after97
+    and "(plus 2 bonus bets worth $17.31 face, no cash at risk)" in _after97
+    and "net         : $+41.55" in _after97, _after97)
+_sr97 = ff_betlog.log_slip_rec("draftkings", [_ll97], event_id="e97", quote=-110)
+chk("B275: the slip log keeps fair_raw beside fair_p, and a bet leg can carry it",
+    _sr97["legs"][0].get("fair_raw") == 0.5 and _sr97["legs"][0].get("fair_p") == 0.475
+    and "fair_raw" in ff_betlog.Leg.__dataclass_fields__)
+try:
+    ff_betlog.mark_bonus_bet("nope")
+    _nb97 = None
+except ValueError as _e97:
+    _nb97 = str(_e97)
+chk("B278: marking a bet id that is not in the log is refused", _nb97 is not None)
+ff_betlog.LOG_DIR, ff_betlog.SESSION = _lg97, _ss97
 
 _summary()
 raise SystemExit(1 if fails else 0)

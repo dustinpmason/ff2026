@@ -69,7 +69,7 @@ SESSION = LOG_DIR / "_session.jsonl"
 # recommendations are separated when read, not when written: one file per
 # session means one upload per session, and two files doubled the chance of
 # a half-synced history.
-BET_KINDS = {"bet", "bet_grade", "leg_grade"}
+BET_KINDS = {"bet", "bet_grade", "leg_grade", "bet_amend"}
 REC_KINDS = {"rec", "rec_grade"}
 
 DRIVE_PREFIX = "ff-betlog-"      # every log file in Drive starts with this
@@ -752,6 +752,10 @@ class Leg:
     actual: float | None = None
     closing_odds: float | None = None
     closing_fair_p: float | None = None
+    # B275. The anchor's fair BEFORE the over correction, when `fair_p` is
+    # the corrected one (a BoostLeg's fair_prob). Kept so the correction can
+    # be re-measured from the log later; None for bets logged before it.
+    fair_raw: float | None = None
 
 
 def log_bet(slip_odds: float,
@@ -770,8 +774,15 @@ def log_bet(slip_odds: float,
             # understates what the week cost.
             fees: float = 0.0,
             is_test: bool = False,
-            placed_at: str | None = None) -> dict:
+            placed_at: str | None = None,
+            bonus_bet: bool = False) -> dict:
     """Record a placed bet. Call this WHEN THE BET IS PLACED, not afterwards.
+
+    B278. `bonus_bet=True` when the stake was a bonus bet (site credit): no
+    cash was at risk and the book pays the PROFIT only, so `stake` is the
+    bonus bet's face and `payout` on a win is the profit. The summary then
+    counts $0 of cash staked for it. Without the flag a $7.31 bonus bet that
+    paid $36.55 read as +$29.24 instead of +$36.55 (2026-11-30).
 
     `slip_odds` is the American price on the slip as a whole, AFTER any boost
     is reflected in the odds. If the boost pays as bonus/profit boost on top
@@ -795,6 +806,7 @@ def log_bet(slip_odds: float,
         "note": note,
         "fees": float(fees),
         **({TEST_FLAG: True} if is_test else {}),
+        **({"bonus_bet": True} if bonus_bet else {}),
         "result": None,
         "payout": None,
     }
@@ -991,6 +1003,45 @@ def grade_bet(bet_id: str, result: str, payout: float | None = None,
     })
 
 
+def mark_bonus_bet(bet_id: str, note: str = "") -> dict:
+    """B278. Say, after the fact, that a logged bet was a bonus bet.
+
+    Appended, never edited: the bet record stays as it was written and this
+    record is folded onto it by `_apply_grades`, like a grade. For bets
+    logged before `log_bet(..., bonus_bet=True)` existed. A reader older
+    than B278 ignores the record, so it changes nothing there.
+    """
+    if not any(r.get("kind") == "bet" and r.get("id") == bet_id
+               for r in _read_all()):
+        raise ValueError(f"no bet with id {bet_id!r} in the log")
+    return _append({
+        "id": uuid.uuid4().hex[:12],
+        "kind": "bet_amend",
+        "logged_at": _now(),
+        "bet_id": bet_id,
+        "bonus_bet": True,
+        **({"note": note} if note else {}),
+    })
+
+
+def cash_staked(b: dict) -> float:
+    """Cash put at risk on a bet: 0 for a bonus bet, else stake plus fees."""
+    if b.get("bonus_bet"):
+        return float(b.get("fees") or 0.0)
+    return float(b["stake"]) + float(b.get("fees") or 0.0)
+
+
+def bet_return(b: dict) -> float:
+    """Cash back on a settled bet. A recorded payout is taken as given; else
+    a WIN is worked out from the price (profit only for a bonus bet)."""
+    if b.get("payout") is not None:
+        return float(b["payout"])
+    if b.get("result") != "WIN":
+        return 0.0
+    full = boosted_payout(b["stake"], b["slip_odds"], b.get("boost_pct", 0.0))
+    return full - float(b["stake"]) if b.get("bonus_bet") else full
+
+
 def clv(taken_odds: float, closing_odds: float) -> float:
     """Closing line value, as a fraction.
 
@@ -1040,6 +1091,9 @@ def _apply_grades(bets: list[dict]) -> list[dict]:
                 by_id[r["bet_id"]]["payout"] = r["payout"]
             if r.get("cashed_out_at"):
                 by_id[r["bet_id"]]["cashed_out_at"] = r["cashed_out_at"]
+        elif k == "bet_amend" and r.get("bet_id") in by_id:
+            if r.get("bonus_bet"):
+                by_id[r["bet_id"]]["bonus_bet"] = True
         elif k == "leg_grade" and r["bet_id"] in by_id:
             legs = by_id[r["bet_id"]]["legs"]
             i = r["leg_index"]
@@ -1068,14 +1122,9 @@ def bet_summary() -> str:
     cashed = [b for b in bets if b.get("result") == "CASHED_OUT"]
     money = settled + cashed
 
-    def _ret(b):
-        if b.get("payout") is not None:
-            return float(b["payout"])
-        return (boosted_payout(b["stake"], b["slip_odds"],
-                               b.get("boost_pct", 0.0))
-                if b.get("result") == "WIN" else 0.0)
-
-    staked = sum(b["stake"] + float(b.get("fees") or 0.0) for b in money)
+    _ret = bet_return
+    staked = sum(cash_staked(b) for b in money)
+    bonus = [b for b in money if b.get("bonus_bet")]
     returned = sum(_ret(b) for b in money)
     fees = sum(float(b.get("fees") or 0.0) for b in money)
     graded = settled
@@ -1094,7 +1143,11 @@ def bet_summary() -> str:
             L.append(f"  record      : no slip has settled"
                      + (f" ({len(cashed)} cashed out)" if cashed else ""))
         L.append(f"  staked      : ${staked:,.2f}"
-                 + (f"   (incl. ${fees:,.2f} in fees)" if fees else ""))
+                 + (f"   (incl. ${fees:,.2f} in fees)" if fees else "")
+                 + (f"   (plus {len(bonus)} bonus bet"
+                    f"{'s' if len(bonus) != 1 else ''} worth "
+                    f"${sum(float(b['stake']) for b in bonus):,.2f} face, "
+                    f"no cash at risk)" if bonus else ""))
         L.append(f"  returned    : ${returned:,.2f}")
         L.append(f"  net         : ${returned-staked:+,.2f}  "
                  f"(ROI {(returned-staked)/staked:+.1%})" if staked else "")
@@ -1179,8 +1232,7 @@ def bet_summary() -> str:
     if money:
         boosted = [b for b in money if b.get("boost_pct", 0)]
         if boosted:
-            bs = sum(b["stake"] + float(b.get("fees") or 0.0)
-                     for b in boosted)
+            bs = sum(cash_staked(b) for b in boosted)
             br = sum(_ret(b) for b in boosted)
             L.append("")
             L.append(f"  boosted slips: {len(boosted)}  "
@@ -1321,7 +1373,8 @@ def log_slip_rec(book: str, legs: list[dict], *, event_id=_MUST_PASS,
 
     `legs` are dicts with player, market, line, side, odds, fair_p and
     fair_source (the BOOK name only, e.g. "pinnacle" — detail goes in
-    `note`). For a CROSS-GAME slip give each leg its own `event_id` and
+    `note`), and optionally fair_raw (B275). `BoostLeg.log_leg()` and
+    `GameLine.log_leg()` build them. For a CROSS-GAME slip give each leg its own `event_id` and
     pass `event_id=None` for the slip: one id per slip made a leg that sat
     in nine cross-game slips read as nine legs on its first real run. Log every slip in the closing table and every Tier A / Tier B
     qualifier, at the time it is shown. Set `placed=True` and `bet_id` for a
@@ -1343,12 +1396,17 @@ def log_slip_rec(book: str, legs: list[dict], *, event_id=_MUST_PASS,
             raise ValueError(f"leg {i} needs the price taken at the book "
                              f"(odds); without it there is no CLV")
         fp = l.get("fair_p")
+        fr = l.get("fair_raw")
         clean.append({
             "player": l["player"], "market": l["market"],
             "line": _num(l.get("line")), "side": side,
             "odds": float(l["odds"]),
             "fair_p": None if fp is None else _check_prob(fp, "fair_p"),
             "fair_source": str(l.get("fair_source") or ""),
+            # B275: the anchor's fair before the over correction, kept when
+            # given (BoostLeg.log_leg gives it) so the shade can be
+            # re-measured from the log.
+            **({"fair_raw": _check_prob(fr, "fair_raw")} if fr is not None else {}),
             **({"event_id": l["event_id"]}
                if l.get("event_id") is not None else {}),
             "result": None, "actual": None, "closing_odds": None})

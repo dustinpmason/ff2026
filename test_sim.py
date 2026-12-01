@@ -4232,8 +4232,11 @@ def _():
     sb = fs.slate_candidates(frame, hr)
     pr = fp.PlayChance(rep).chances(hr, sb)
     chk("...every listed player gets a chance between 0 and 1, and they are "
-        "not all the same", len(pr) == len(sb) > 500 and pr.min() >= 0
-        and pr.max() <= 1 and pr.std() > 0.1)
+        "not all the same", len(pr) == len(sb) > 400 and pr.min() >= 0
+        and pr.max() <= 1 and pr.std() > 0.1, (len(pr), len(sb)))
+    # Was "> 500". It read the newest test week, and 2026 Week 11 had six
+    # teams on a bye: a 473-player slate failed it on 2026-11-30 with
+    # nothing wrong (B264, a check that reads live weeks and drifts).
 
 
 # ===========================================================================
@@ -7616,6 +7619,25 @@ def _():
         f"6 saved lines in 1 games. Graded 3 (over {2 if top.anytime_tds > 0 else 1}, under "
         f"{1 if top.anytime_tds > 0 else 2}) in 1 games; pushes 1; did not play 1; other team 0; "
         f"not on file 1; half on file 0." in text and f"DID NOT PLAY, lines void: {idle['name']} ({top.team}" in text)
+
+section("S34. A book's short team label ('CAR Panthers') is read as the team")
+import ff_sim_live as _fl34
+chk("S34: full names, 'CAR Panthers'-style labels, nicknames and book codes all "
+    "read as the data's code; LA Rams and LA Chargers are told apart; an "
+    "unknown label comes back unchanged so the caller still reports it",
+    [_fl34.label_code(t) for t in ("Carolina Panthers", "CAR Panthers", "TB Buccaneers",
+                                    "LA Rams", "LA Chargers", "JAC Jaguars", "WSH Commanders",
+                                    "NY Jets", "SF 49ers", "Somewhere FC")]
+    == ["CAR", "CAR", "TB", "LA", "LAC", "JAX", "WAS", "NYJ", "SF", "Somewhere FC"])
+_ev34 = {"bookmakers": [{"key": "draftkings", "markets": [{"key": "player_receptions", "outcomes": [
+    {"name": "Over", "description": "Chuba Hubbard", "point": 2.5, "price": -150,
+     "player_id": "espn:1", "player_team": "CAR Panthers"},
+    {"name": "Over", "description": "Bucky Irving", "point": 2.5, "price": -120,
+     "player_id": "espn:2", "player_team": "TB Buccaneers"}]}]}]}
+chk("S34: the posted-player reader puts each on his team's code (it put both on "
+    "'CAR Panthers' / 'TB Buccaneers' and priced nobody on 2026-11-30)",
+    sorted(t for _, _, t in _fl34.book_players(_ev34)) == ["CAR", "TB"],
+    _fl34.book_players(_ev34))
 
 _summary()
 sys.exit(1 if fails else 0)

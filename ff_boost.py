@@ -107,6 +107,7 @@ from statistics import NormalDist
 from dataclasses import dataclass, field
 from collections import Counter
 from itertools import combinations, product
+import ff_calib
 
 from ff_backtest import (to_decimal, implied, breakeven_p, boosted_return,
                          expected_roi, roi_band, SGP_HOLD_CROSS_GAME,
@@ -916,6 +917,15 @@ class BoostLeg:
     # means it never did. D16 aimed at one field: the unchecked state must
     # not look like the checked one.
     tier_source: str = ""
+    # B275. The over correction (ff_calib). `fair_prob` is the CORRECTED
+    # fair that every chance to cash, EV and verdict reads; `fair_raw` is
+    # the anchor's number as de-vigged, kept so a table can print both and
+    # so the "sits on exactly 0.5000" tests read the anchor, not the shade.
+    # Leave fair_raw unset when building a leg from a price: the leg fills
+    # it and applies the shade. Pass it only when copying a leg that has
+    # already been corrected, or the shade is applied twice.
+    fair_raw: float | None = None
+    fair_shade: float = 0.0
 
     def __post_init__(self):
         # B126. A verdict with no side recorded, or recorded for the OTHER
@@ -960,6 +970,11 @@ class BoostLeg:
                 f"fair_prob must be strictly between 0 and 1, got "
                 f"{self.fair_prob!r} for {self.player}. A 0 or 1 makes the "
                 f"EV infinite rather than wrong, which is harder to notice.")
+        if self.fair_raw is None:
+            raw = float(self.fair_prob)
+            self.fair_raw = raw
+            self.fair_shade = ff_calib.shade(self.market, self.side, raw)
+            self.fair_prob = ff_calib.corrected(self.market, self.side, raw)
         # Refused at construction, not just at intake. A leg whose fair line
         # came from the book being bet is that book's opinion of itself, and
         # a live test noted that such a leg "built and inspected directly
@@ -974,6 +989,40 @@ class BoostLeg:
         if self.verdict not in ("CLEAR", "CAUTION", "VETO", "UNSCREENED"):
             raise ValueError(f"unknown leg verdict {self.verdict!r}")
         self.verdict_reasons = tuple(self.verdict_reasons)
+
+    @property
+    def anchor_fair(self) -> float:
+        """The anchor's de-vigged fair BEFORE the over correction (B275).
+
+        For the tests that ask what the anchor itself says — is it sitting
+        on an exact 0.5000 — the corrected number is the wrong question."""
+        return float(self.fair_raw if self.fair_raw is not None else self.fair_prob)
+
+    @property
+    def corrected(self) -> bool:
+        """The fair differs from the anchor's number (B275). Read from the
+        two numbers, not from `fair_shade`, so a leg copied by hand with
+        `fair_raw` but no `fair_shade` still says so."""
+        return (self.fair_raw is not None
+                and abs(float(self.fair_raw) - float(self.fair_prob)) > 1e-9)
+
+    @property
+    def fair_text(self) -> str:
+        """'47.5% (raw 50.0%)' when the over correction moved it, else '50.0%'."""
+        if self.corrected:
+            return f"{self.fair_prob:.1%} (raw {self.anchor_fair:.1%})"
+        return f"{self.fair_prob:.1%}"
+
+    def log_leg(self) -> dict:
+        """The leg as `ff_betlog.log_slip_rec` takes it: the corrected fair
+        as `fair_p`, the anchor's as `fair_raw`, the anchor's NAME only as
+        `fair_source` (its first word)."""
+        src = str(self.fair_source or "").split()
+        return {"player": self.player, "market": self.market, "line": self.line,
+                "side": str(self.side).upper(), "odds": float(self.odds),
+                "fair_p": float(self.fair_prob), "fair_raw": self.anchor_fair,
+                "fair_source": src[0].strip("(),;:").lower() if src else "",
+                "event_id": self.event_id}
 
     @property
     def model_gap(self) -> float | None:
@@ -1023,7 +1072,7 @@ class BoostLeg:
         silent once (250 -> 500) and would again at 1,000.
         """
         lvl = (self.anchor_level_fair if self.anchor_level_fair is not None
-               else self.fair_prob)
+               else self.anchor_fair)
         if abs(float(lvl) - 0.5) > 1e-9:
             return False
         tier = (self.opening_liquidity_tier
@@ -4561,7 +4610,7 @@ def rank_is_meaningful(cands, quotes=None) -> tuple[bool, str]:
                       f"{gap * 100:.3f} points against {noise * 100:.3f} of "
                       f"propagated noise ({ratio:.2f}x) — {uwhy}")
     flat = sum(1 for c in top for l in c.legs
-               if abs(l.fair_prob - 0.5) < 0.005)
+               if abs(l.anchor_fair - 0.5) < 0.005)
     tot = sum(len(c.legs) for c in top)
     return False, (
         f"the median adjacent gap over the top {len(ps)} of {len(cands)} is "
@@ -4703,7 +4752,9 @@ def report(cands, boost_label: str = "", quotes=None) -> str:
         out.append(f"--- candidate {i}: {c.structure.kind}  "
                    f"[{c.verdict}] {boost_label}".rstrip())
         for l in c.legs:
-            out.append(f"    {l.describe()}   fair {l.fair_prob:.3f} "
+            raw = (f", raw {l.anchor_fair:.3f} before the over correction"
+                   if getattr(l, "corrected", False) else "")
+            out.append(f"    {l.describe()}   fair {l.fair_prob:.3f}{raw} "
                        f"({l.fair_source}, de-vig: {l.devig_method})")
         out.append(f"  product of legs : {c.independent_odds:+.0f} "
                    f"(shortlisting estimate, not a price)")
@@ -5125,7 +5176,7 @@ def score_slip(legs, meta=None, *, boost_pct: float = 0.0,
             out.findings.append(SlipFinding(
                 "NOTE", who,
                 f"the game-log model reads the {l.side} at {l.model_p:.1%} "
-                f"against a market fair of {l.fair_prob:.1%}, "
+                f"against a fair of {l.fair_text}, "
                 f"{abs(l.model_gap) * 100:.1f} pts lower. This is a note, "
                 f"NOT a lean and not a reason to pull the leg: on the "
                 f"graded log the market's number was the more accurate one "
@@ -5570,7 +5621,8 @@ def leg_verified(leg, hours) -> tuple[bool, str]:
         return False, f"fair is from {first or 'an unnamed source'}, not Pinnacle"
     if getattr(leg, "anchor_thin", False):
         return False, "almost no money is resting on the anchor"
-    if abs(float(leg.fair_prob) - 0.5) < 1e-9:
+    _raw = getattr(leg, "fair_raw", None)
+    if abs(float(leg.fair_prob if _raw is None else _raw) - 0.5) < 1e-9:
         return False, "fair is exactly 0.5000"
     if hours is None:
         return False, "time to kickoff not given"
@@ -5741,6 +5793,8 @@ def usable_report(rows, *, top: int = 10, boost_label: str = "") -> str:
     """The usable-legs table as text, with the counts that frame it."""
     rows = list(rows)
     head = f"STRAIGHT BETS{' — ' + boost_label if boost_label else ''}"
+    if any(getattr(r.leg, "corrected", False) for r in rows):
+        head += "\n  " + ff_calib.describe()
     if not rows:
         return (f"{head}\n  no legs: every leg was a VETO, circular, "
                 f"excluded or outside the boost's price limits.")
@@ -5782,7 +5836,7 @@ def usable_report(rows, *, top: int = 10, boost_label: str = "") -> str:
                   f" typical, {r.ev_bad_miss:+.1%} 1-in-10")
         out.append(
             f"  {r.read:<10} {l.player} {l.market}{ln} {l.side} "
-            f"{l.odds:+.0f} @{l.book} | fair {p:.1%} ({l.fair_source}) "
+            f"{l.odds:+.0f} @{l.book} | fair {l.fair_text} ({l.fair_source}) "
             f"1 in {1 / p:.1f} | EV {r.ev:+.1%}{stress} | cushion "
             f"{r.cushion_pts:.1f} pts ({r.cushion_share:.0%} of the chance) "
             f"| ${r.stake:g} returns ${r.returns:.2f}"
@@ -5792,3 +5846,204 @@ def usable_report(rows, *, top: int = 10, boost_label: str = "") -> str:
                                 for k in _READ_ORDER
                                 if counts.get(k) and k != "NEGATIVE"))
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# B276. The game's own lines as straight bets under a boost
+# ---------------------------------------------------------------------------
+#
+# A boost that takes a straight bet (Bet365's Gravy Train, BetMGM's odds
+# boost tokens) is worth the most on a bet a scratch cannot void: the
+# moneyline, a spread or a total. Until 2026-12-01 this was a code block
+# pasted into each week's prompt (`two_sided` + `game_lines`). It is the same
+# arithmetic, here, so a prompt calls it instead of carrying it.
+
+GAME_MARKETS = ("h2h", "spreads", "totals")
+
+
+@dataclass
+class GameLine:
+    """One side of the moneyline, a spread or the game total, at a point
+    both the anchor and the pricing book post."""
+    market: str              # h2h / spreads / totals
+    side: str                # home / away / Over / Under
+    name: str                # the team, or Over / Under
+    point: float | None
+    price: float             # the pricing book's American price
+    book: str
+    fair: float              # the anchor's two-sided price at this point, de-vigged
+    anchor: str
+    hold: float              # the anchor's margin on this pair
+    boost_pct: float
+    stake: float
+    minimum: float | None
+    needed: float            # the price this bet needs to break even under the boost
+
+    @property
+    def ev(self) -> float:
+        """Dollars on `stake` at `price` under the boost."""
+        d = to_decimal(self.price)
+        return self.stake * (self.fair * (d - 1.0) * (1.0 + self.boost_pct)
+                             - (1.0 - self.fair))
+
+    @property
+    def win(self) -> float:
+        """Profit on `stake` if it wins, boost included."""
+        return self.stake * (to_decimal(self.price) - 1.0) * (1.0 + self.boost_pct)
+
+    def label(self) -> str:
+        if self.market == "h2h":
+            return f"{self.name} moneyline"
+        if self.market == "spreads":
+            return f"{self.name} {self.point:+g}"
+        return f"{self.name} {self.point:g}"
+
+    def log_leg(self) -> dict:
+        """The leg as `ff_betlog.log_slip_rec` takes it."""
+        return {"player": self.name if self.market != "totals" else "Game total",
+                "market": self.market, "line": self.point,
+                "side": ("YES" if self.market != "totals" else self.name.upper()),
+                "odds": self.price, "fair_p": self.fair,
+                "fair_source": self.anchor}
+
+
+def _game_two_sided(book_block: dict, teams=(None, None)) -> dict:
+    out = {}
+    for m in book_block.get("markets", ()):
+        if m.get("key") not in GAME_MARKETS:
+            continue
+        if m.get("team") is not None or m.get("suspended_at") or m.get("period"):
+            continue                      # team totals, pulled markets, quarters
+        o = m.get("outcomes") or []
+        if len(o) != 2 or any(x.get("price") is None for x in o):
+            continue
+        for a, b in ((o[0], o[1]), (o[1], o[0])):
+            side = a.get("side") or _game_side(a["name"], teams)
+            out[(m["key"], side, a.get("point"))] = (float(a["price"]),
+                                                     float(b["price"]), a["name"])
+    return out
+
+
+def _game_side(name: str, teams) -> str:
+    """'home' / 'away' for a team outcome with no `side` field, matched on
+    the nickname (books spell the city differently: "TB Buccaneers",
+    "Tampa Bay Buccaneers"); the name itself for Over / Under or no match."""
+    home, away = teams
+    nick = str(name).split()[-1].lower() if str(name).split() else ""
+    if home and nick == str(home).split()[-1].lower():
+        return "home"
+    if away and nick == str(away).split()[-1].lower():
+        return "away"
+    return name
+
+
+def game_lines(odds_response, *, book: str, boost_pct: float, stake: float,
+               minimum: float | None = None, anchor: str = "pinnacle",
+               longest: float = 250.0) -> list[GameLine]:
+    """Every side of the game's moneyline, spreads and totals that both
+    `anchor` and `book` post at the same point, priced for a straight bet
+    under a profit boost. Sorted most likely first.
+
+    `odds_response` is a `propline_get_odds(markets="h2h,spreads,totals")`
+    response for ONE event: the object, its text, a saved path, or the
+    harness's wrapper. `book` is the price you would take, or a stand-in for
+    a book PropLine does not carry (DraftKings for Bet365): say which.
+    `minimum` is the boost's minimum price (-200 for Gravy Train) and rows
+    shorter than it are left out, as are rows longer than `longest`.
+
+    The fair is the anchor's OWN two-sided price at that point, de-vigged
+    (`ff_props.devig`). No over correction: these are not player props, and
+    the measurement behind it was on player lines only.
+    """
+    from ff_news import read_saved
+    from ff_props import devig
+    game = read_saved(odds_response)
+    books = {b.get("key"): b for b in game.get("bookmakers", ())}
+    for k in (anchor, book):
+        if k not in books:
+            raise ValueError(f"{k!r} is not in this response (books: "
+                             f"{', '.join(sorted(books)) or 'none'}). Pull it "
+                             f"with bookmakers=\"{anchor},{book}\".")
+    teams = (game.get("home_team"), game.get("away_team"))
+    pin, bk = _game_two_sided(books[anchor], teams), _game_two_sided(books[book], teams)
+    lo = to_decimal(minimum) if minimum is not None else 1.0
+    hi = to_decimal(longest)
+    rows = []
+    for key, (price, _, name) in bk.items():
+        if key not in pin or not lo <= to_decimal(price) <= hi:
+            continue
+        p, _, hold = devig(pin[key][0], pin[key][1])
+        rows.append(GameLine(market=key[0], side=key[1], name=name, point=key[2],
+                             price=price, book=book, fair=float(p), anchor=anchor,
+                             hold=float(hold), boost_pct=float(boost_pct),
+                             stake=float(stake), minimum=minimum,
+                             needed=needed_odds(float(p), boost_pct, minimum=minimum)))
+    rows.sort(key=lambda r: (-r.fair, -r.ev, r.market, str(r.point)))
+    return rows
+
+
+def game_lines_report(rows, *, top: int = 12, min_p: float = 0.45,
+                      stand_in: bool = False) -> str:
+    """The rows as text: most likely first, then the best value among rows
+    at `min_p` or better. A boosted straight bet on a game line is positive
+    at almost any price, so the choice is how often it should win; both
+    orders are shown so that choice is Dustin's."""
+    rows = list(rows)
+    if not rows:
+        return "GAME LINES: nothing both books post inside the boost's limits."
+    r0 = rows[0]
+    head = (f"GAME LINES — {r0.boost_pct:.0%} boost, ${r0.stake:g} straight, "
+            f"{'stand-in prices from ' if stand_in else 'prices from '}{r0.book}, "
+            f"fair from {r0.anchor} (de-vigged at the same point)"
+            + (f", minimum {r0.minimum:+.0f}" if r0.minimum is not None else ""))
+    def line(r):
+        need = ("any price the boost accepts" if r.minimum is not None
+                and abs(r.needed - r.minimum) < 0.5 else f"{r.needed:+.0f} or better")
+        return (f"  {r.label():<30} {r.price:+5.0f}  win {r.fair:5.1%} (1 in "
+                f"{1 / r.fair:.1f})  profit ${r.win:6.2f}  EV ${r.ev:+6.2f}  "
+                f"needs {need}")
+    out = [head, " MOST LIKELY FIRST:"] + [line(r) for r in rows[:top]]
+    val = sorted((r for r in rows if r.fair >= min_p), key=lambda r: -r.ev)[:5]
+    if val:
+        out += [f" BEST VALUE AT {min_p:.0%} OR BETTER:"] + [line(r) for r in val]
+    if stand_in:
+        out.append("  Stand-in prices: read the real price on the slip; a "
+                   "different LINE there means this row does not apply.")
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# B277. The call on a parlay: Use or Skip
+# ---------------------------------------------------------------------------
+#
+# Dustin's log at 2026-11-30: 50 settled tickets, 8 won; the legs he placed
+# won 60%, the average ticket had a 21% chance, and 22 of 29 parlay losses
+# missed by exactly one leg. A third leg rarely adds enough to pay for the
+# chance it takes away. So a parlay carries no more legs than its boost
+# requires, and the call is Use or Skip — "Marginal" read as "go on, then".
+
+def slip_call(ev_pct: float | None, *, n_legs: int, fewest_legs: int = 1,
+              priced: bool = True, too_good: bool = False,
+              straight_allowed: bool = False) -> tuple[str, str]:
+    """("Use" | "Skip", why) for one slip.
+
+    `ev_pct` is the slip's EV as a fraction AT A REAL PRICE (the book's quote,
+    or the price Dustin read off the slip) with the over correction applied,
+    which it is wherever the legs are BoostLegs. `fewest_legs` is the
+    smallest number of legs the boost allows; `straight_allowed` says the
+    boost takes a straight bet, in which case no parlay is the answer.
+    """
+    if straight_allowed and n_legs > 1:
+        return "Skip", ("this boost takes a straight bet: use it on one leg, "
+                        "not a parlay")
+    if n_legs > max(int(fewest_legs), 1):
+        return "Skip", (f"{n_legs} legs where the boost needs {fewest_legs}: "
+                        f"each extra leg costs about 40% of the chance to cash")
+    if not priced or ev_pct is None:
+        return "Skip", "no real price to read: price it, or read it off the slip"
+    if too_good:
+        return "Skip", ("the fairs say the book pays more than fair before the "
+                        "boost, which is anchor error more often than value")
+    if ev_pct <= 0.0:
+        return "Skip", f"EV {ev_pct:+.1%} at the real price, after the over correction"
+    return "Use", f"EV {ev_pct:+.1%} at the real price, after the over correction"

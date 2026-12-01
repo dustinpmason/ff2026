@@ -1,0 +1,18 @@
+{
+  "measured": "2026-11-30",
+  "sample": "70 games, Weeks 8-12 of 2026: Pinnacle two-sided closing lines, Shin de-vig, one main line per player and stat (2,850 lines). calib_overs.py makes it.",
+  "result": "overs hit 47.0% against 49.5% fair (gap -2.5 points, game-clustered se 1.7); negative in all five weeks and at DraftKings, FanDuel and BetMGM. Carries, pass attempts, completions and passing TDs: 43.2% against 50.0% (-6.8, se 2.5; grouped after the data was seen). Anytime TD: 32.0% against 31.9% (fair).",
+  "default_points": 2.5,
+  "points": {
+    "player_rush_attempts": 5.0,
+    "player_pass_attempts": 5.0,
+    "player_pass_completions": 5.0,
+    "player_pass_tds": 5.0,
+    "player_anytime_td": 0.0,
+    "player_1st_td": 0.0,
+    "player_first_td": 0.0,
+    "player_last_td": 0.0,
+    "player_tds_over": 0.0
+  },
+  "not_player_markets": ["h2h", "spreads", "totals", "team_totals", "alternate_spreads", "alternate_totals"]
+}

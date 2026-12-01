@@ -2326,11 +2326,11 @@ with nothing to use:
 |---|---|---|---|---|---|---|---|
 
 - **Boost:** book and percentage ("BetMGM 50%").
-- **Call:** one of **Use**, **Marginal**, **Skip**. A `too_good` slip, or one
-  with no real price to read, is Marginal at most. Use = +EV at a real
-  quote with a cushion of 10% of P(cash) or more. Marginal = +EV at a real
-  quote with less cushion than that, or resting on an estimate-only slip.
-  Skip = nothing +EV at a real quote; write "–" in the other cells.
+- **Call:** **Use** or **Skip** (B277, 2026-12-01; there is no Marginal).
+  Use = positive EV at a real quote after the over correction, on the
+  fewest legs the boost allows. Skip = everything else, including a
+  `too_good` slip and one with no real price; write "–" in the other cells.
+  `ff_boost.slip_call` makes the call. Report the cushion beside it.
 - **Slip:** the single best slip for that boost, legs exactly as the book
   words them. Best means largest cushion as a share of P(cash) among slips
   that meet the boost's rules.
@@ -2498,6 +2498,89 @@ ok, why = ff_boost.leg_verified(leg, h)
   markets. It is not accuracy against results, and touchdown markets were
   not measured.
 
+## The over correction, game lines and the call — read before any boost (2026-12-01)
+
+**The over correction (B275).** Player OVERS have come in less often than the
+anchor's de-vigged price says: 47.0% against 49.5% on 2,850 Pinnacle closing
+main lines over 70 games (Weeks 8-12), negative in every week and at every
+book; carries, pass attempts, completions and passing TDs 43.2% against
+50.0%. Anytime TD was fair (32.0% against 31.9%). So `BoostLeg` now shades
+every player OVER's fair at construction — 2.5 points at an even price, 5 for
+those four stats, scaled by 4p(1-p) — and credits the matching UNDER the
+same. Touchdown YES legs and the game's own lines are untouched.
+
+- `leg.fair_prob` is the CORRECTED fair; every chance to cash, EV, verdict
+  and `needed_odds` downstream reads it. `leg.fair_raw` is the anchor's own
+  number; `leg.fair_text` prints both ("47.5% (raw 50.0%)"). Leg tables show
+  the corrected win % and the raw one in brackets.
+- The amounts are in `over_shade.json`, re-measured with `calib_overs.py`.
+  Do not edit them in a thread.
+- Build legs from prices only. **Never build a new leg from another leg's
+  `fair_prob`** — the same player and line at a second book, say — or the
+  shade is applied twice. Copy it instead:
+  `dataclasses.replace(leg, book="fanduel", odds=-115)` keeps one shade.
+- Functions that take a fair NUMBER rather than a leg — `bonus_bet_ev`,
+  `stake_back_ev`, `needed_odds`, `needed_odds_detail` — get the leg's
+  `fair_prob` (corrected), or `ff_calib.corrected(market, side, fair)` for a
+  number that did not come from a leg. Touchdown YES legs and game lines
+  are not shaded, so for them the two are the same.
+- Log legs with `leg.log_leg()` (and a game line with `row.log_leg()`): it
+  writes the corrected fair as `fair_p` and the anchor's as `fair_raw`, so
+  the correction can be re-measured from the log.
+- **Single-leg questions:** "the market's number" is given as the
+  corrected fair with the raw one in brackets, and "whether the price beats
+  the fair" uses the corrected one. `prop_edge`'s model gap stays against
+  the anchor's raw number: it compares the game-log model with the market,
+  which is a note, not a bet verdict.
+- **No hand "haircut" any more.** The Monday 11/30 prompt cut overs by 3
+  points by hand; the engine does it now. Do not do both.
+- It is a measured average, not a prediction about tonight's player, and
+  the per-stat split was grouped after the data was seen. Say so once when
+  it decides a call.
+
+**Game lines as straight bets (B276).** A boost that takes a straight bet is
+worth the most on the moneyline, a spread or the total: a scratch cannot void
+it, and a voided bet loses the boost. One call, then one function:
+
+```python
+# propline_get_odds(sport_key="americanfootball_nfl", event_id=<id>,
+#                   markets="h2h,spreads,totals", bookmakers="pinnacle,draftkings")
+rows = ff_boost.game_lines(<saved file>, book="draftkings", boost_pct=0.70,
+                           stake=20, minimum=-200)          # the boost's own limits
+print(ff_boost.game_lines_report(rows, stand_in=True))       # stand_in for a Bet365 boost
+```
+
+It lists every side both books post at the same point, most likely first,
+then the best value at 45% or better, with the price each needs. Give Dustin
+the most likely row and the best-value row and let him choose; a boosted
+game line is positive at nearly any price, so the choice is how often it
+should win. Log a chosen row with `log_slip_rec(..., legs=[row.log_leg()])`.
+
+**The call is Use or Skip (B277).** Dustin's log at 11/30: 50 tickets, 8
+won; the legs he placed won 60%; the average ticket had a 21% chance; 22 of
+29 parlay losses missed by one leg. So:
+
+1. A boost that takes a straight bet goes on a straight bet. A parlay on it
+   is Skip.
+2. A parlay carries the FEWEST legs its boost allows. A third leg on a
+   two-leg boost is Skip.
+3. Use = positive EV at a real price (the book's quote, or the price Dustin
+   read off the slip) after the over correction. Anything else is Skip:
+   no real price, `too_good`, or EV at or below zero. **There is no
+   Marginal.**
+
+`ff_boost.slip_call(ev_pct, n_legs=..., fewest_legs=..., priced=...,
+too_good=..., straight_allowed=...)` returns the call and the reason; quote
+the reason. A boost Dustin must use to keep a chain going (the Gravy Train)
+is the one exception: it is placed whatever the call, and the run says so.
+
+**Bonus bets in the log (B278).** A bonus bet risks no cash and pays the
+profit only. Log it with `log_bet(..., bonus_bet=True)`: `stake` is the face,
+`payout` on a win is the profit. The summary then counts $0 of cash staked
+for it and names the bonus bets beside the cash figure. For a bet logged
+before this existed, `bl.mark_bonus_bet(bet_id, note)` appends a correction
+(the 11/30 Hubbard first TD has one).
+
 ## Straight bets under a boost — `ff_boost.usable_legs` (B197)
 
 A boost that accepts ANY bet type is a straight-bet question, and the
@@ -2528,7 +2611,7 @@ print(ff_boost.usable_report(rows, top=10, boost_label="FanDuel 30%"))
 - A 30% boost on a single bet beats a normal book margin, so most legs on
   a board will be positive at the fair. Positive is therefore not the
   test: CLEARS is, and among CLEARS the cushion as a share of the chance.
-- **TOO GOOD is Marginal at most**, as for slips. A VETO, a leg outside
+- **TOO GOOD is Skip** (B277), as for slips. A VETO, a leg outside
   the boost's price limits and an excluded player never appear.
 - Still give the two tables Dustin asks for (highest value; highest value
   among legs with a 50% or better chance): take both from `rows`, using

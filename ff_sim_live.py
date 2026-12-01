@@ -347,7 +347,7 @@ def book_players(event: dict) -> list:
                     continue
                 key = oc.get("player_id")
                 team = oc.get("player_team")
-                team = TEAM_CODE.get(team, team) if isinstance(team, str) and team else None
+                team = label_code(team) if isinstance(team, str) and team else None
                 seen[(who, key if isinstance(key, str) and key else None, team)] = None
     return list(seen)
 
@@ -431,6 +431,33 @@ def read_inputs(source) -> dict:
                                   f"{ADD_AT}, or left out")
                 out[kind].append((team, who, row.get("position")))
     return out
+
+
+_NICK = {name.split()[-1].lower(): code for name, code in TEAM_CODE.items()}
+_BOOK_CODE = {"LAR": "LA", "JAC": "JAX", "WSH": "WAS"}
+
+
+def label_code(label: str) -> str:
+    """A book's team label as the data's code, or the label unchanged.
+
+    S34 (2026-11-30). The odds feed began labelling `player_team` as
+    "CAR Panthers" / "TB Buccaneers" instead of the full name, and every
+    posted player came back "not one team in this game", so nothing was
+    priced. Read in order: the full name; the nickname (the last word, which
+    is unique across the 32 teams and settles "LA Rams" against "LA
+    Chargers"); a leading code in the book's spelling. Anything else is
+    returned as it came, so the caller still reports it rather than
+    guessing."""
+    t = label.strip()
+    if t in TEAM_CODE:
+        return TEAM_CODE[t]
+    nick = _NICK.get(t.split()[-1].lower()) if t.split() else None
+    if nick:
+        return nick
+    head = _BOOK_CODE.get(t.split()[0].upper(), t.split()[0].upper()) if t.split() else ""
+    if head in TEAM_CODE.values() and head != "LA":
+        return head
+    return t
 
 
 def team_code(team) -> str:
