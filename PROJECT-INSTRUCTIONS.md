@@ -2515,6 +2515,13 @@ same. Touchdown YES legs and the game's own lines are untouched.
   the corrected win % and the raw one in brackets.
 - The amounts are in `over_shade.json`, re-measured with `calib_overs.py`.
   Do not edit them in a thread.
+- **Every Tuesday, `REMEASURE-PROMPT.md` (B280)** adds the week's closing
+  lines (`closing_2026_wkNN.csv.gz`, one file a week) and prints a VERDICT
+  for each amount: KEEP unless the committed number is more than two
+  standard errors from the measurement. A CHANGE is reported, never made, by
+  the thread; Dustin decides. It also tracks B279 (unboosted unders priced
+  at or above Pinnacle's fair) and, with `--log`, how the engine's own
+  recommended legs did against their corrected fairs.
 - Build legs from prices only. **Never build a new leg from another leg's
   `fair_prob`** — the same player and line at a second book, say — or the
   shade is applied twice. Copy it instead:

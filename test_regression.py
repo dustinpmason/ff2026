@@ -12135,5 +12135,64 @@ except ValueError as _e97:
 chk("B278: marking a bet id that is not in the log is refused", _nb97 is not None)
 ff_betlog.LOG_DIR, ff_betlog.SESSION = _lg97, _ss97
 
+# ===========================================================================
+# 98. B280 — the weekly re-measure of the over correction
+# ===========================================================================
+section("98. the weekly re-measure (B280): verdict, unders tracker, duplicates, milestones")
+import calib_overs as _co98, tempfile as _tf98
+
+
+def _lines98(n_games, over_hit, fair=0.5, stat="receptions", book="pinnacle", under=-110):
+    rows = []
+    for g in range(n_games):
+        for k in range(10):
+            rows.append({"event": f"g{g}", "week": 13, "book": book, "stat": stat,
+                         "nn": f"p{k}", "point": 3.5, "p": fair, "hold": 0.04,
+                         "y": float(k < round(over_hit * 10)), "over": -110, "under": under})
+    return pd.DataFrame(rows)
+
+
+_m98 = _co98._gap(_lines98(30, 0.4))
+chk("B280: the gap is over-hit minus fair, with a game-clustered se",
+    _m98 is not None and abs(_m98[0] - (-0.1)) < 1e-9 and _m98[2] == 300
+    and abs(_m98[1] - 30 ** 0.5 / 300) < 1e-12, _m98)       # each game's residuals sum to -1
+chk("B280: KEEP when the committed amount is within 2 se of the measurement; "
+    "CHANGE (with the number) when it is not; TOO FEW under 20 lines",
+    _co98.verdict(2.5, (-0.030, 0.016, 2000))[0] == "KEEP"
+    and _co98.verdict(2.5, (-0.070, 0.016, 2000)) [0] == "CHANGE"
+    and "move it to 7.0" in _co98.verdict(2.5, (-0.070, 0.016, 2000))[1]
+    and _co98.verdict(2.5, None)[0] == "TOO FEW")
+_dup98 = pd.concat([_lines98(1, 0.5, fair=0.45), _lines98(1, 0.5, fair=0.55).assign(point=4.5)])
+chk("B280: one line per player and stat, the one priced nearest even",
+    len(_co98.one_per_player(_dup98)) == 10
+    and set(_co98.one_per_player(_dup98).point) == {3.5})
+_pin98 = _lines98(25, 0.4, fair=0.5)
+_soft98 = _lines98(25, 0.4, fair=0.5, book="draftkings", under=+105)
+_fd98 = _lines98(25, 0.4, fair=0.5, book="fanduel", under=+100)   # the same lines at a second book
+_ue98 = _co98.under_edge(pd.concat([_pin98, _soft98, _fd98]))
+chk("B280: the unders tracker takes soft-book unders at or above Pinnacle's fair, "
+    "one per player, and their flat return",
+    _ue98 is not None and _ue98["n"] == 250 and abs(_ue98["won"] - 0.6) < 1e-9
+    and abs(_ue98["roi"] - (0.6 * 2.05 - 1)) < 1e-9, _ue98)
+_ev98 = {"id": "e98", "commence_time": "2026-12-04T01:15:00Z", "home_team": "Los Angeles Rams",
+         "away_team": "Kansas City Chiefs", "bookmakers": [{"key": "betmgm", "markets": [
+             {"key": "player_pass_tds", "line_type": "milestone", "outcomes": [
+                 {"name": "1+ Passing Touchdowns", "description": "Pat Doe", "price": -750, "point": None},
+                 {"name": "2+ Passing Touchdowns", "description": "Pat Doe", "price": -115, "point": None}]},
+             {"key": "player_receptions", "line_type": "main", "outcomes": [
+                 {"name": "Over", "description": "Pat Doe", "price": -110, "point": 3.5},
+                 {"name": "Under", "description": "Pat Doe", "price": -110, "point": 3.5}]}]}]}
+_d98 = pathlib.Path(_tf98.mkdtemp())
+(_d98 / "a.json").write_text(json.dumps(_ev98))
+(_d98 / "b.json").write_text(json.dumps(_ev98))          # the same game pulled twice
+_t98 = _d98 / "table.csv"
+_co98.flatten(str(_d98)).iloc[:2].to_csv(_t98, index=False)
+_all98, _new98 = _co98.load([str(_t98), str(_d98)])
+chk("B280: a milestone keeps its threshold (N+ -> N - 0.5), so two rungs stay two rows",
+    sorted(_new98[_new98.market == "player_pass_tds"].point) == [0.5, 1.5],
+    _new98[["market", "side", "point"]].values.tolist())
+chk("B280: a game given twice (two folders' files, or a table and a folder) is kept once",
+    len(_new98) == 4 and len(_all98) == 4, (len(_new98), len(_all98)))
+
 _summary()
 raise SystemExit(1 if fails else 0)
