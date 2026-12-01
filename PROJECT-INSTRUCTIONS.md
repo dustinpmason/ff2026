@@ -2588,6 +2588,71 @@ for it and names the bonus bets beside the cash figure. For a bet logged
 before this existed, `bl.mark_bonus_bet(bet_id, note)` appends a correction
 (the 11/30 Hubbard first TD has one).
 
+## First TD scorer — price it from the anytime market (S26, 2026-12-01)
+
+**A first-TD leg's fair now comes from `ff_firsttd`, not from the book's
+own first-TD field.** The field carries a 36% margin at DraftKings (median)
+and more at BetMGM, BetMGM's field is short so its de-vig is refused, and
+FanDuel and Bet365 fields are not on PropLine at all. Pinnacle has no
+first-TD market but prices anytime TD two-sided at about 5% hold, and that
+price is fair (31.3% fair, 31.3% scored, 520 players who played).
+
+How: each player's anytime chance p becomes a rate lambda = -ln(1 - p);
+P(first TD) = lambda / (total rate) x P(any TD at all). The total includes a
+4.4% share of first TDs that go to a defence or return team (2023-2026
+play-by-play). Players without a Pinnacle line take the median of the soft
+books' YES prices, each mapped through a fit against Pinnacle (`SOFT_MAP`).
+
+Measured on 71 games, Weeks 8-12 (`python3 calib_firsttd.py`):
+
+| | |
+|---|---|
+| first TDs expected / scored | 67.4 / 69 |
+| log loss on the first scorer, model minus DraftKings' Shin field | -0.042 per game, se 0.022 (as good or better; not proven better) |
+| model / DraftKings field, +300 to +2500 | median 1.04 |
+| unboosted EV, +300 to +2500 | DraftKings -20%, BetMGM -27% |
+| boost that breaks even (median) | DraftKings 28%, BetMGM 41% |
+| players who did not play left in the field | +0.09 log loss per game: the largest error measured |
+
+So: **a first-TD leg is never worth taking without a boost**, and with
+one, check the break-even column before anything else.
+
+**Pull one response with both markets:**
+`propline_get_odds(sport_key="americanfootball_nfl", event_id=<id>,
+markets="player_anytime_td,player_1st_td",
+bookmakers="pinnacle,draftkings,fanduel,betmgm")`.
+
+```python
+import ff_firsttd as ft
+board = ft.first_td_board("<saved file>", exclude=[<every player OUT or inactive>],
+                          skip_books=[<the book being bet, if PropLine carries it>])
+print(ft.first_td_report(board, book="<book>", boost_pct=<boost as 0.5 for 50%>,
+                         odds={<player>: <price off the app, for Bet365/FanDuel>}))
+leg = ft.first_td_leg(board, "<player>", book="<book>", odds=<price if not on PropLine>)
+```
+
+- **`exclude` is the step that matters.** Take it from
+  `propline_get_injuries` / `injury_status` (OUT and Doubtful) and, after
+  the inactives are posted 90 minutes before kickoff, from the inactive
+  list. The report prints "NONE GIVEN" when it is empty: say so in the
+  answer if it was.
+- **CHECK STATUS** on a row: no Pinnacle line and a soft anytime chance of
+  20% or more. A fifth of those did not play. Look him up before using him.
+- **"DK field x.xx"** on a row: the model and DraftKings' own field differ
+  by more than 1.5x. Usually a name or status problem; find out which.
+- The report shows DraftKings' de-vigged field beside the model. Use it as
+  the check, not the fair.
+- First-name variants ("Cam" / "Cameron") are folded into one player;
+  different players who share an initial (Bijan / Brian Robinson) are not.
+- What it does not know: who receives, the opening script, who gets the
+  ball first. An exponent above 1 on the rate scored slightly better
+  (watch item, inside the noise).
+
+`ff_props.field_from_odds` now leaves out an outcome a book lists with no
+price on either side (a pulled line) instead of refusing the whole book;
+BetMGM's Week 12 MNF field was refused over one such row. A row with only a
+No price is still refused.
+
 ## Straight bets under a boost — `ff_boost.usable_legs` (B197)
 
 A boost that accepts ANY bet type is a straight-bet question, and the
@@ -3046,6 +3111,10 @@ answer. The threshold model abstains on low-event binary stats (B32), and
 F4 (goal-line / inside-5 carries), the best available TD predictor, is NOT
 BUILT. So the honest product is a de-vigged market probability and a
 best-price comparison, never "the model likes him".
+
+**For a first-TD PRICE, use `ff_firsttd` first** (section "First TD scorer —
+price it from the anytime market"). `devig_field` below is the check beside
+it, and the only way to read a book's own field.
 
 **The two markets are structurally different and must not share a method.**
 

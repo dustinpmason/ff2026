@@ -3160,6 +3160,13 @@ def field_from_odds(response: dict, *, market: str, book: str,
         raw = r.get("outcome_label") or r["player"]
         key = norm_player(raw)
         price = r["over"]
+        if price is None and r.get("under") is None:
+            # S26. An outcome the book lists with NO price on either side is
+            # a pulled line (BetMGM, Week 12 MNF: "Anthony Tyus III",
+            # price null), not a No-only row. Refusing it threw away the
+            # whole BetMGM field over one player nobody could bet. It is
+            # left out, which is what the book is offering.
+            continue
         if price is None:
             raise ValueError(
                 f"{raw!r} has no affirmative price in {book}'s {market} "

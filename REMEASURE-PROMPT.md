@@ -27,7 +27,7 @@ STEP 1. Set up
     git clone https://github.com/dustinpmason/ff2026.git && cd ff2026
     python3 refresh.py
     python3 test_regression.py | tail -3
-  Expected: `1998 checks run, 1998 passed, 0 failed`, `ALL PASS`. A lower
+  Expected: `2009 checks run, 2009 passed, 0 failed`, `ALL PASS`. A lower
   count means a file is missing from the commit: say so and stop.
   Also check the week is not already on file: `ls closing_2026_wk*.csv.gz`.
   If `closing_2026_wk<WEEK, two digits>.csv.gz` is there, say so and stop.

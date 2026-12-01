@@ -12194,5 +12194,109 @@ chk("B280: a milestone keeps its threshold (N+ -> N - 0.5), so two rungs stay tw
 chk("B280: a game given twice (two folders' files, or a table and a folder) is kept once",
     len(_new98) == 4 and len(_all98) == 4, (len(_new98), len(_all98)))
 
+# ===========================================================================
+# 99. S26 — first touchdown scorer from the anytime market
+# ===========================================================================
+section("99. first TD from the anytime market (S26): the formula, inactives, "
+        "spellings, sources, the leg")
+import ff_firsttd as _ft99, math as _m99
+
+
+def _o99(name, price):
+    return {"name": name, "description": name, "price": price, "point": None}
+
+
+def _pin99(name, over, under):
+    return {"key": "player_anytime_td", "line_type": "main", "outcomes": [
+        {"name": "Over", "description": name, "price": over, "point": 0.5},
+        {"name": "Under", "description": name, "price": under, "point": 0.5}]}
+
+
+_g99 = {"id": "e99", "home_team": "Los Angeles Rams", "away_team": "Kansas City Chiefs",
+        "commence_time": "2026-12-04T01:15:00Z", "bookmakers": [
+            {"key": "pinnacle", "markets": [_pin99("Kyren Doe", -150, 125)]},
+            {"key": "draftkings", "markets": [
+                {"key": "player_anytime_td", "line_type": "main", "outcomes": [
+                    _o99("Kyren Doe", -140), _o99("Cam Roe", 150), _o99("Bijan Robinson", 200),
+                    _o99("Brian Robinson", 400), _o99("Sat Out", 120), _o99("KC Chiefs D/ST", 900)]},
+                {"key": "player_1st_td", "line_type": "main", "outcomes": [
+                    _o99("Kyren Doe", 200), _o99("Cam Roe", 350), _o99("Bijan Robinson", 400),
+                    _o99("Brian Robinson", 700), _o99("Sat Out", 500),
+                    _o99("KC Chiefs D/ST", 1200), _o99("No Touchdown Scorer", 3000)]}]},
+            {"key": "fanduel", "markets": [
+                {"key": "player_anytime_td", "line_type": "main", "outcomes": [
+                    _o99("Cameron Roe", 140), _o99("Bijan Robinson", -100000)]}]},
+            {"key": "betmgm", "markets": [
+                {"key": "player_anytime_td", "line_type": "main", "outcomes": [
+                    _o99("Cam Roe", 160), _o99("Brian Robinson", 380)]},
+                {"key": "player_1st_td", "line_type": "main", "outcomes": [
+                    _o99("Kyren Doe", 425), _o99("Cam Roe", 650),
+                    {"name": "Pulled Guy", "description": "Pulled Guy", "price": None, "point": None}]}]}]}
+
+_f99 = _ft99.first_td_fairs({"a": 0.5, "b": 0.5}, dst_share=0.05)
+_L99 = 2 * _m99.log(2) / 0.95
+chk("S26: P(first) = lambda_i / Lambda x P(any TD), with lambda = -ln(1 - p); "
+    "players, D/ST and no-TD sum to 1",
+    abs(_f99["a"] - 0.5 * 0.95 * (1 - _m99.exp(-_L99))) < 1e-12
+    and abs(_f99["_none"] - _m99.exp(-_L99)) < 1e-12
+    and abs(sum(_f99.values()) - 1) < 1e-12, _f99)
+_b99 = _ft99.first_td_board(_g99, exclude=["Sat Out"])
+_keys99 = [r.key for r in _b99.rows]
+chk("S26: a player ruled out is left out, and everyone else's share grows",
+    "sat out" not in _keys99
+    and _b99.get("Kyren Doe").fair > _ft99.first_td_board(_g99).get("Kyren Doe").fair, _keys99)
+chk("S26: Cam and Cameron Roe are one player (counted once, priced at both books); "
+    "Bijan and Brian Robinson stay two",
+    _keys99.count("cameron roe") == 1 and "cam roe" not in _keys99
+    and {"bijan robinson", "brian robinson"} <= set(_keys99)
+    and _b99.get("Cam Roe").source == "soft median of 3"
+    and _b99.get("Cam Roe").prices == {"draftkings": 350.0, "betmgm": 650.0}, _keys99)
+chk("S26: Pinnacle's two-sided line is used where it exists, Shin de-vigged",
+    _b99.get("Kyren Doe").source == "pinnacle"
+    and abs(_b99.get("Kyren Doe").anytime - ff_props.devig(-150, 125, method="shin")[0]) < 1e-12)
+_a99, _bb99 = _ft99.SOFT_MAP["draftkings"]
+chk("S26: a soft-only player maps each book's YES through SOFT_MAP; a settled "
+    "-100000 row is ignored; D/ST is not a player",
+    abs(_b99.get("Bijan Robinson").anytime
+        - _ft99._ilogit(_a99 + _bb99 * _ft99._logit(1 / 3))) < 1e-12
+    and _b99.get("Bijan Robinson").source == "soft median of 1"
+    and not any("d/st" in k for k in _keys99))
+chk("S26: skip_books leaves the bet's own book out of a soft player's median",
+    _ft99.first_td_board(_g99, exclude=["Sat Out"], skip_books=["draftkings"])
+    .get("Cam Roe").source == "soft median of 2")
+chk("S26: a high soft-only player with no Pinnacle line is flagged CHECK STATUS",
+    any("CHECK STATUS" in f for f in _b99.get("Cam Roe").flags)
+    and not any("CHECK STATUS" in f for f in _b99.get("Kyren Doe").flags))
+_fld99 = ff_props.field_from_odds(_g99, market="player_1st_td", book="betmgm")
+_no99 = json.loads(json.dumps(_g99))
+_no99["bookmakers"][3]["markets"][1]["outcomes"][1] = {
+    "name": "No", "description": "Cam Roe", "price": -900, "point": None}
+try:
+    ff_props.field_from_odds(_no99, market="player_1st_td", book="betmgm")
+    _ref99 = False
+except ValueError:
+    _ref99 = True
+chk("S26: field_from_odds leaves out an outcome priced on neither side (a pulled "
+    "line) instead of refusing the whole book; a No-only row is still refused",
+    _fld99 == {"kyren doe": 425.0, "cam roe": 650.0} and _ref99, (_fld99, _ref99))
+_r99 = _b99.get("Kyren Doe")
+chk("S26: EV per $1 under a profit boost, and the boost that breaks even",
+    abs(_r99.ev("draftkings", 0.5) - (_r99.fair * 2.0 * 1.5 - (1 - _r99.fair))) < 1e-12
+    and abs(_r99.ev("draftkings", _r99.break_even_boost("draftkings"))) < 1e-12)
+ff_calib.ENABLED = True
+_l99 = _ft99.first_td_leg(_b99, "Kyren Doe", book="betmgm")
+chk("S26: the leg is a first-TD YES at the book's price with the model's fair "
+    "(not DraftKings' field), unshaded, its source not the book",
+    _r99.field_fair is not None and abs(_r99.field_fair - _r99.fair) > 0.01
+    and _l99.market == "player_1st_td" and _l99.odds == 425.0 and _l99.fair_prob == _r99.fair
+    and _l99.fair_raw in (None, _r99.fair) and "betmgm" not in _l99.fair_source
+    and _l99.fair_source.startswith("firsttd-model"), (_l99.fair_prob, _l99.fair_raw, _l99.fair_source))
+import calib_firsttd as _cf99
+_P99 = _cf99.players(_cf99.load([_cf99.DATA]), _ft99.SOFT_MAP)
+_fit99, _ = _cf99.fit_soft(_P99)
+chk("S26: the committed SOFT_MAP is what the committed data refits to (3 dp)",
+    all(abs(_fit99[b][i] - _ft99.SOFT_MAP[b][i]) < 0.0015 for b in _fit99 for i in (0, 1)),
+    {b: tuple(round(x, 3) for x in v) for b, v in _fit99.items()})
+
 _summary()
 raise SystemExit(1 if fails else 0)

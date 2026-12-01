@@ -83,8 +83,8 @@ call `log_bet` unless he does. Log every bet you show with `log_slip_rec`.
 
 1. Re-clone. Print the commit hash and `DATA AS OF`, passing the connector's
    `current_week`.
-2. `python3 test_regression.py`, last three lines. Expected: `1998 checks
-   run, 1998 passed, 0 failed`, `ALL PASS`. A lower count means a file is
+2. `python3 test_regression.py`, last three lines. Expected: `2009 checks
+   run, 2009 passed, 0 failed`, `ALL PASS`. A lower count means a file is
    missing from the commit: say so and stop.
 3. `python3 -c "import ff_calib; print(ff_calib.describe())"`. It must start
    `OVER CORRECTION ON`. If it does not, or `over_shade.json` is missing,
@@ -163,9 +163,15 @@ sorted by win % (the CORRECTED fair, raw in brackets): player overs (up to
 and team; the leg; main line or rung; price at each book; **win % (raw)**
 with "1 in N"; what the fair rests on; VERIFIED; verdict; snap flag; NEWS
 and HOT; "X of N games" this season with his last four results (a fact from
-the game log, not a lean). If Dustin holds a first-TD item, add a fourth:
-first TD scorer from `ff_props.devig_field` on the most complete field, every
-player at 3% or better, none VERIFIED.
+the game log, not a lean). If Dustin holds a first-TD item, add a fourth,
+first TD scorer, from the anytime market (S26; PROJECT-INSTRUCTIONS "First TD
+scorer"). ONE call, saved by the harness:
+`propline_get_odds(sport_key="americanfootball_nfl", event_id=893830,
+markets="player_anytime_td,player_1st_td", bookmakers="pinnacle,draftkings,fanduel,betmgm")`.
+Then `board = ff_firsttd.first_td_board("<saved file>", exclude=[<every OUT or
+DOUBTFUL player from step 1b>])` and paste `ff_firsttd.first_td_report(board)`
+as printed: every player at 3% or better, DraftKings' own field beside each,
+none VERIFIED. Name any CHECK STATUS or "DK field" row and what you found.
 
 ## Step 3 — straight-bet boosts: the game's own lines
 
@@ -243,10 +249,17 @@ cost).
 - **Stake-back / bet reset:** `ff_boost.stake_back_ev(odds, stake=...,
   fair_prob=leg.fair_prob, bonus_value=c)` at c of 0.55 / 0.65 / 0.75; a longer price on a small
   margin is worth more. Give the most likely and the best value.
-- **First-TD token:** table 4's fairs; `needed_odds(p, boost, minimum=...)`
-  and EV per row at 5% or better. Expect every row negative (about a 30%
-  margin); say so plainly, and give the least-negative row and what it
-  costs.
+- **First-TD token:** `ff_firsttd.first_td_report(board, book=<the token's
+  book>, boost_pct=<boost>, odds={<player>: <price>})` — `odds` only for a
+  book PropLine does not carry (Bet365, FanDuel), read off the app; for
+  DraftKings or BetMGM rebuild the board with `skip_books=[<that book>]`
+  first. Paste it. Unboosted, first TD loses 20-27% (measured, 71 games);
+  the "b/e boost" column is the boost each row needs to break even (median
+  28% at DraftKings, 41% at BetMGM). Give the most likely row with EV at
+  the max stake and the best-EV row at 5% or better; if the token's boost is
+  below every row's b/e, say plainly that no first-TD bet is positive. A
+  bet goes through `ff_firsttd.first_td_leg(board, player, book=..., odds=...)`
+  and `log_slip_rec`.
 
 ## Step 7 — check, log, close
 
@@ -290,11 +303,14 @@ Kickoff is 8:15pm ET. Re-clone. Do not rebuild pools.
 4. Re-pull prices; `h` and the drift line. For every leg on a bet called
    Use: its price now, its corrected fair now from the SAME pull, and
    `leg_verified`.
-5. Rerun step 3's `game_lines` for each straight-bet item. Re-price each
+5. If a first-TD bet is on the list: rebuild the board from a fresh pull
+   with `exclude=` now including every inactive from item 1, and give that
+   player's fair and EV again.
+6. Rerun step 3's `game_lines` for each straight-bet item. Re-price each
    parlay called Use and rerun `slip_call`. Where Dustin has sent a real
    Bet365 or BetMGM price, give the EV at it.
-6. Say which bets fell out and why, and whether any call changed.
-7. Log anything new with `log_slip_rec`. If Dustin placed something,
+7. Say which bets fell out and why, and whether any call changed.
+8. Log anything new with `log_slip_rec`. If Dustin placed something,
    `log_bet` it (`bonus_bet=True` for a bonus bet) and mark its slip record
    `placed=True`. Upload.
-8. End with the Top bet per item table.
+9. End with the Top bet per item table.
