@@ -12298,5 +12298,114 @@ chk("S26: the committed SOFT_MAP is what the committed data refits to (3 dp)",
     all(abs(_fit99[b][i] - _ft99.SOFT_MAP[b][i]) < 0.0015 for b in _fit99 for i in (0, 1)),
     {b: tuple(round(x, 3) for x in v) for b, v in _fit99.items()})
 
+# ===========================================================================
+# 100. B282 — the weekly first-TD table, built from saved closing responses
+# ===========================================================================
+section("100. the weekly first-TD table (B282): which games are kept, who scored "
+        "first, who played, the verdict")
+import calib_firsttd as _cf100, tempfile as _tf100, os as _os100
+import pandas as _pd100
+
+
+def _resp100(eid, away, home, when, books):
+    return {"id": eid, "away_team": away, "home_team": home, "commence_time": when,
+            "bookmakers": books}
+
+
+def _yes100(key, pairs):
+    return {"key": key, "line_type": "main",
+            "outcomes": [{"name": n, "description": n, "price": p, "point": None} for n, p in pairs]}
+
+
+_dir100 = _tf100.mkdtemp()
+_g1 = _resp100("e1", "Kansas City Chiefs", "Los Angeles Rams", "2026-12-04T01:15:00Z", [
+    {"key": "pinnacle", "markets": [{"key": "player_anytime_td", "line_type": "main", "outcomes": [
+        {"name": "Over", "description": "Kyren Doe", "price": -150, "point": 0.5},
+        {"name": "Under", "description": "Kyren Doe", "price": 125, "point": 0.5}]}]},
+    {"key": "draftkings", "markets": [
+        _yes100("player_anytime_td", [("Kyren Doe", -140), ("Cam Roe", 150), ("Pat Q", 300)]),
+        _yes100("player_1st_td", [("Kyren Doe", 450), ("Cam Roe", 700), ("Pat Q", 1400),
+                                  ("No Touchdown Scorer", 8000)])]}])
+_g2 = _resp100("e2", "Denver Broncos", "Las Vegas Raiders", "2026-12-07T21:25:00Z",
+               [{"key": "draftkings", "markets": [_yes100("player_1st_td", [("Bo Nix", 1800)])]}])
+_g3 = _resp100("e3", "Buffalo Bills", "New England Patriots", "2026-12-07T18:00:00Z",
+               [{"key": "draftkings", "markets": [_yes100("player_1st_td", [("Josh Allen", 900)])]}])
+_g4 = _resp100("e4", "Miami Dolphins", "New York Jets", "2026-12-07T18:00:00Z",
+               [{"key": "draftkings", "markets": [_yes100("player_1st_td", [("Breece Hall", 600)])]}])
+_g5 = _resp100("e5", "Seattle Seahawks", "Arizona Cardinals", "2026-12-07T21:05:00Z",
+               [{"key": "draftkings", "markets": [_yes100("player_1st_td", [("Kenneth Walker", 500)])]}])
+for _i, _g in enumerate((_g1, _g2, _g3, _g4, _g5)):
+    with open(_os100.path.join(_dir100, f"r{_i}.json"), "w") as _fh:
+        json.dump(_g, _fh)
+
+
+def _play100(gid, date, home, away, pid, secs, desc, td=0, team=None, pos=None,
+             who=None, name=None, ret=0):
+    return {"game_id": gid, "game_date": date, "week": 13, "season_type": "REG",
+            "home_team": home, "away_team": away, "posteam": pos, "touchdown": td,
+            "td_team": team, "td_player_id": who, "td_player_name": name,
+            "return_touchdown": ret, "game_seconds_remaining": secs, "play_id": pid, "desc": desc}
+
+
+_pbp100 = _pd100.DataFrame([
+    # play order says Kyren Doe first; the clock says Cameron Roe (more time left)
+    _play100("2026_13_KC_LA", "2026-12-03", "LA", "KC", 40, 3000, "run", 1, "LA", "LA", "00-2", "K.Doe"),
+    _play100("2026_13_KC_LA", "2026-12-03", "LA", "KC", 60, 3200, "pass", 1, "KC", "KC", "00-1", "C.Roe"),
+    _play100("2026_13_KC_LA", "2026-12-03", "LA", "KC", 99, 0, "END GAME"),
+    _play100("2026_05_KC_LA", "2026-10-08", "LA", "KC", 99, 0, "END GAME"),          # same teams, week 5
+    _play100("2026_14_DEN_LV", "2026-12-07", "LV", "DEN", 10, 1800, "run"),          # not final
+    _play100("2026_14_BUF_NE", "2026-12-07", "NE", "BUF", 99, 0, "END GAME"),       # no snaps
+    _play100("2026_14_MIA_NYJ", "2026-12-07", "NYJ", "MIA", 20, 3500, "INTERCEPTED, TD",
+             1, "NYJ", "MIA", "00-9", "S.Gardner"),
+    _play100("2026_14_MIA_NYJ", "2026-12-07", "NYJ", "MIA", 30, 3300, "run TD", 1, "NYJ", "NYJ", "00-3", "B.Hall"),
+    _play100("2026_14_MIA_NYJ", "2026-12-07", "NYJ", "MIA", 99, 0, "END GAME"),
+])
+_sn100 = _pd100.DataFrame(
+    [{"game_id": "2026_13_KC_LA", "player": n, "team": t, "offense_snaps": o, "st_snaps": 0}
+     for n, t, o in [("Kyren Doe", "LA", 50), ("Cameron Roe", "KC", 40), ("Pat Q", "KC", 0)]]
+    + [{"game_id": g, "player": f"Filler {g[-6:]} {i}", "team": "X", "offense_snaps": 10, "st_snaps": 0}
+       for g in ("2026_13_KC_LA", "2026_14_MIA_NYJ") for i in range(22)]
+    + [{"game_id": "2026_14_MIA_NYJ", "player": "Breece Hall", "team": "NYJ", "offense_snaps": 30, "st_snaps": 0}])
+_ro100 = _pd100.DataFrame({"gsis_id": ["00-1", "00-2", "00-3", "00-9"],
+                           "full_name": ["Cameron Roe", "Kyren Doe", "Breece Hall", "Sauce Gardner"]})
+_t100, _n100 = _cf100.build(_dir100, pbp=_pbp100, snaps=_sn100, roster=_ro100)
+_notes100 = " | ".join(_n100)
+chk("B282: finished games with snap counts are kept; each game left out is named "
+    "with its reason (not in play-by-play / not final / no snap counts)",
+    set(_t100.game_id) == {"2026_13_KC_LA", "2026_14_MIA_NYJ"}
+    and "Seattle Seahawks @ Arizona Cardinals: not in this season's play-by-play" in _notes100
+    and "Denver Broncos @ Las Vegas Raiders: play-by-play not final" in _notes100
+    and "Buffalo Bills @ New England Patriots: no snap counts" in _notes100, _notes100)
+_kc100 = _t100[_t100.game_id == "2026_13_KC_LA"].set_index(["book", "market", "player", "side"])
+chk("B282: the first TD is the earliest by the CLOCK, matched across spellings "
+    "(DraftKings' 'Cam Roe' is the play-by-play's Cameron Roe)",
+    bool(_kc100.loc[("draftkings", "1st_td", "Cam Roe", "YES"), "first"])
+    and not bool(_kc100.loc[("draftkings", "1st_td", "Kyren Doe", "YES"), "first"])
+    and bool(_kc100.loc[("draftkings", "1st_td", "Kyren Doe", "YES"), "scored"])
+    and (_t100[_t100.game_id == "2026_13_KC_LA"].first_scorer == "Cameron Roe").all())
+chk("B282: a player listed with no snaps did not play; a player with snaps did",
+    not bool(_kc100.loc[("draftkings", "anytime_td", "Pat Q", "YES"), "played"])
+    and bool(_kc100.loc[("pinnacle", "anytime_td", "Kyren Doe", "OVER"), "played"]))
+_ny100 = _t100[_t100.game_id == "2026_14_MIA_NYJ"]
+chk("B282: a pick-six before any offensive TD is a D/ST first: no player is "
+    "marked first, though the back who scored later is marked scored",
+    (_ny100.first_kind == "dst").all() and not _ny100["first"].any()
+    and _ny100.scored.all())
+_tmp100 = _os100.path.join(_dir100, "wk.csv.gz")
+_t100.to_csv(_tmp100, index=False, compression="gzip")
+_lo100 = _cf100.load([_tmp100])
+chk("B282: the week table has the committed columns and reads back through the "
+    "measurement (the 'No Touchdown Scorer' row is not counted as a player)",
+    list(_t100.columns) == list(_pd100.read_csv(_cf100.DATA, nrows=1).columns)
+    and "no touchdown scorer" not in set(_cf100.players(_lo100, _ft99.SOFT_MAP).k),
+    list(_t100.columns))
+_Mv = _pd100.DataFrame({"m": [0.5] * 20, "first": [True] * 20, "game_id": ["g"] * 20})
+_lines100 = _cf100.verdict(_Mv, _pd100.Series([0.1, 0.12, 0.08, 0.11]), dict(_ft99.SOFT_MAP),
+                           _pd100.Series(dtype=object), None, gamma_grid=False)
+chk("B282: the verdict says WATCH when first TDs scored are far from expected "
+    "(20 scored on 10 expected), and KEEP for an unchanged soft map",
+    _lines100[0].startswith("WATCH") and "run low" in _lines100[0]
+    and all(l.startswith("KEEP") for l in _lines100[2:5]), _lines100)
+
 _summary()
 raise SystemExit(1 if fails else 0)

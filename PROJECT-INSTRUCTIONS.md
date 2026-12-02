@@ -2648,6 +2648,15 @@ leg = ft.first_td_leg(board, "<player>", book="<book>", odds=<price if not on Pr
   ball first. An exponent above 1 on the rate scored slightly better
   (watch item, inside the noise).
 
+**Re-measured every Tuesday (B282).** `REMEASURE-PROMPT.md` pulls
+`player_1st_td` in the same closing call as the over correction, builds that
+week's table with `python3 calib_firsttd.py --build wk<NN> --save
+firsttd_2026_wk<NN>.csv.gz` (results from nflverse play-by-play and snap
+counts), and measures every week on file. Its VERDICT says KEEP, or WATCH
+naming what moved (calibration off by more than 2 se; DraftKings' field
+beating the model by more than 2 se; a soft-book map moving more than a
+point). It never changes a constant: Dustin decides.
+
 `ff_props.field_from_odds` now leaves out an outcome a book lists with no
 price on either side (a pulled line) instead of refusing the whole book;
 BetMGM's Week 12 MNF field was refused over one such row. A row with only a

@@ -83,8 +83,8 @@ call `log_bet` unless he does. Log every bet you show with `log_slip_rec`.
 
 1. Re-clone. Print the commit hash and `DATA AS OF`, passing the connector's
    `current_week`.
-2. `python3 test_regression.py`, last three lines. Expected: `2009 checks
-   run, 2009 passed, 0 failed`, `ALL PASS`. A lower count means a file is
+2. `python3 test_regression.py`, last three lines. Expected: `2015 checks
+   run, 2015 passed, 0 failed`, `ALL PASS`. A lower count means a file is
    missing from the commit: say so and stop.
 3. `python3 -c "import ff_calib; print(ff_calib.describe())"`. It must start
    `OVER CORRECTION ON`. If it does not, or `over_shade.json` is missing,
